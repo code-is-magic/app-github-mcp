@@ -1,9 +1,12 @@
 """The end-to-end check: this service's own image in front of the real, pinned github-mcp-server.
 
-Run it with ``make e2e``. It needs Docker and no credential: the two containers share a network
-that leads nowhere else, so nothing here can reach GitHub. It checks what the unit tests take for
-granted about the other server (its tools, above all), and that the image runs as it is meant to be
-deployed: not root, no capabilities, nothing writable.
+Run it with ``make e2e``, which builds the image, or name one that is already built:
+``python3 tools/e2e.py IMAGE``, as CI does with the image it is about to publish.
+
+It needs Docker and no credential: the two containers share a network that leads nowhere else, so
+nothing here can reach GitHub. It checks what the unit tests take for granted about the other server
+(its tools, above all), and that the image runs as it is meant to be deployed: not root, no
+capabilities, nothing writable.
 """
 
 import json
@@ -134,20 +137,23 @@ def wait_until_healthy(container: str) -> None:
 
 
 def main() -> int:
-    """Build, start, ask, compare, and remove everything again."""
+    """Build unless given an image, start, ask, compare, and remove what was made here."""
     listed = json.loads(LISTED.read_text())
     name = f"app-github-mcp-e2e-{secrets.token_hex(4)}"
     server, service = f"{name}-server", f"{name}-service"
+    given = sys.argv[1] if len(sys.argv) > 1 else None
+    image = given or name
     fill = (
         "import pathlib, secrets\n"
         "for c in ('github_readonly', 'github', 'github_admin'):\n"
         "    pathlib.Path('/s/client_secret_' + c).write_text(secrets.token_hex(24))\n"
     )
     try:
-        docker("build", "--quiet", "--tag", name, str(ROOT / "python"))
+        if given is None:
+            docker("build", "--quiet", "--tag", image, str(ROOT / "python"))
         docker("network", "create", "--internal", name)
         docker("volume", "create", name)
-        docker("run", "--rm", "--user=0", f"--volume={name}:/s", name, "python", "-c", fill)
+        docker("run", "--rm", "--user=0", f"--volume={name}:/s", image, "python", "-c", fill)
         docker(
             *("run", "--detach", f"--name={server}", f"--network={name}", *HARDENED, SERVER),
             *("http", "--port=8082", f"--toolsets={listed['toolsets']}"),
@@ -157,7 +163,7 @@ def main() -> int:
             f"--volume={name}:/run/secrets:ro",
             f"--env=APP_GITHUB_MCP_GATEWAY_UPSTREAM=http://{server}:8082",
             f"--env=APP_GITHUB_MCP_GATEWAY_ACCOUNTS={json.dumps([ACCOUNT])}",
-            name,
+            image,
         )
         wait_until_healthy(service)
         answers = json.loads(docker("exec", "--interactive", service, "python", "-", stdin=PROBE))
@@ -167,7 +173,7 @@ def main() -> int:
             ("rm", "--force", "--volumes", server, service),
             ("network", "rm", name),
             ("volume", "rm", "--force", name),
-            ("image", "rm", "--force", name),
+            *([("image", "rm", "--force", image)] if given is None else []),
         ):
             # What was never made can't be removed; docker says so, and the rest still goes.
             subprocess.run(["docker", *left], stdout=subprocess.DEVNULL, check=False)  # noqa: S603, S607  # as above

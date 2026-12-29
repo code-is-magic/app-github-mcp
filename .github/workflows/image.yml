@@ -1,0 +1,57 @@
+# This project's own workflow (the template's are core.yml, python.yml, runner-guards.yml and
+# template-drift.yml): publishes the service's image as ghcr.io/<owner>/<repo>:sha-<commit>.
+#
+# Triggered by a push to main and nothing else, so no pull request's code ever runs in a job that
+# may write packages. The image that is pushed is the one the end-to-end check ran against: it is
+# built once, and its reference with the digest is on the run's summary page.
+name: image
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: image
+  cancel-in-progress: false
+jobs:
+  # A pull request's checks may be older than main's newest commit: nothing is published that did not
+  # pass as it is on main.
+  check:
+    uses: code-is-magic/workflows-python/.github/workflows/python.yml@v4.0.2
+    permissions:
+      contents: read
+      packages: write # the ceiling the called workflow declares; `image: false` never uses it
+      pull-requests: read
+    with:
+      target: python-check
+      audit: python-audit
+      image: false
+
+  publish:
+    # Named result: the jobs that the called workflow skips would otherwise count against `needs`.
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: |
+          docker build --platform linux/amd64 --provenance=false \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:sha-$GITHUB_SHA" python
+      - name: Check it end to end
+        run: python3 tools/e2e.py "$IMAGE:sha-$GITHUB_SHA"
+      # The first step that gets the token.
+      - name: Push it, and read back what the registry has
+        run: python3 tools/publish.py "$IMAGE:sha-$GITHUB_SHA"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

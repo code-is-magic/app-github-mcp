@@ -35,6 +35,10 @@ tool this service doesn't know is refused, so change the version of both togethe
 | `GET /readyz` | what works, by name, without any value: `ok`, `degraded` (some account's calls fail or lack a permission) or, with a 503, `down` (nothing works, or a secret file is missing) |
 | `POST /`, `/mcp`, `/readonly`, `/x/<toolset>`, `/x/<toolset>/readonly` | MCP, with the bearer from `/oauth/token` |
 
+Every merge to `main` publishes the image, for linux/amd64, as
+`ghcr.io/code-is-magic/app-github-mcp:sha-<commit>`; the summary page of the
+[`image` run](.github/workflows/image.yml) has the reference with its digest, to pin.
+
 It keeps no state and writes no file, so its container can be read-only. Configuration is
 environment variables:
 
