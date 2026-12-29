@@ -78,7 +78,7 @@ class GithubApi:
     """GitHub's App endpoints, for ``httpx2.MockTransport(api.handler)``.
 
     It grants what was asked unless told otherwise, and like GitHub refuses a JWT that wasn't signed
-    with the App's key.
+    with the App's key. A token's text has the number of the installation it is for.
     """
 
     installations: dict[str, dict[str, int]]
@@ -125,7 +125,7 @@ class GithubApi:
         return httpx2.Response(
             201,
             json={
-                "token": f"ghs_fake{app_id}_{len(self.mints)}",
+                "token": f"ghs_{path.split('/')[3]}_{len(self.mints)}",
                 "expires_at": (NOW + LIFETIME).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "permissions": carried,
             },

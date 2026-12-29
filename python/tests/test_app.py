@@ -9,7 +9,6 @@ import logging
 import pkgutil
 import subprocess
 import sys
-from pathlib import Path
 from traceback import format_exception
 
 import pytest
@@ -23,7 +22,7 @@ from pydantic_settings import BaseSettings
 
 import app_github_mcp as package
 from app_github_mcp import __version__, main, observability
-from app_github_mcp.main import SERVICE, create_app
+from app_github_mcp.main import REQUEST_LOGGERS, SERVICE, create_app
 from app_github_mcp.module import Module
 from app_github_mcp.registry import build_modules
 from app_github_mcp.settings import Settings
@@ -42,13 +41,12 @@ def a_module(name: str) -> Module:
 
 
 @pytest.fixture
-def configured(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def configured(monkeypatch: pytest.MonkeyPatch) -> None:
     """The settings without a default, made up."""
     account = {"owner": "example-user"}
     account |= dict.fromkeys(("readonly_app", "write_app", "admin_app"), "example-app")
     monkeypatch.setenv("APP_GITHUB_MCP_GATEWAY_UPSTREAM", "http://mcp.test")
-    monkeypatch.setenv("APP_GITHUB_MCP_GATEWAY_ACCOUNT", json.dumps(account))
-    monkeypatch.setenv("APP_GITHUB_MCP_GATEWAY_STATE_PATH", str(tmp_path / "issued.json"))
+    monkeypatch.setenv("APP_GITHUB_MCP_GATEWAY_ACCOUNTS", json.dumps([account]))
 
 
 def test_settings_read_the_prefixed_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -93,15 +91,18 @@ def test_the_app_does_not_start_without_its_settings() -> None:
 
 def test_no_request_line_is_logged(capfd: pytest.CaptureFixture[str]) -> None:
     """Started as the image starts it: uvicorn sets up its loggers, then the app starts."""
-    access = logging.getLogger("uvicorn.access")
+    loggers = [logging.getLogger(name) for name in REQUEST_LOGGERS]
+    access = loggers[0]
     app = create_app(modules=())
     uvicorn.Config(app)  # sets them up
     try:
         access.info(LINE, "made-up", "GET", "/before", "1.1", 200)
         with TestClient(app):
             access.info(LINE, "made-up", "GET", "/private?made=up", "1.1", 200)
+            assert all(logger.disabled for logger in loggers)
     finally:
-        access.disabled = False
+        for logger in loggers:
+            logger.disabled = False
     out = "".join(capfd.readouterr())
     assert "/before" in out
     assert "/private" not in out
@@ -231,7 +232,7 @@ def test_the_registered_modules_are_served_from_the_root() -> None:
     assert [module.name for module in build_modules()] == ["gateway"]
     with TestClient(create_app(Settings())) as client:
         assert client.get("/healthz").json() == {"status": "ok"}
-        assert client.get("/readyz").json()["status"] == "degraded"
+        assert client.get("/readyz").json()["status"] == "down"
         assert client.get("/anything/else").status_code == 401
 
 

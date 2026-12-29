@@ -1,31 +1,53 @@
-"""``/readyz``: what works and what doesn't, by name; and tokens narrowed to an installation."""
+"""``/readyz``: what works and what doesn't, by name."""
 
+import pytest
 from fastapi.testclient import TestClient
 
-from app_github_mcp.modules.gateway.domain.policy import READ, WRITE
-from tests.modules.gateway.conftest import World, ask
-from tests.modules.github_app.fakes import LIFETIME
+from tests.modules.gateway.conftest import World, ask, call_tool
+from tests.modules.gateway.fakes import ORG, USER
 
-# An installation whose owner hasn't accepted the App's new permissions yet.
-LAGGING = {"actions": "read", "contents": "write", "pull_requests": "write", "metadata": "read"}
+OK = {"status": "ok", "lacking": {}}
+NO_TOKEN = {"status": "no token", "lacking": {}}
+EVERY_CLIENT = ("github_readonly", "github", "github_admin")
 
 
 def test_all_is_well(client: TestClient) -> None:
-    assert ask(client, "github").status_code == 200
     r = client.get("/readyz")
     assert (r.status_code, r.json()) == (
         200,
         {
             "status": "ok",
-            "clients": ["github", "github_admin", "github_readonly"],
-            "missing_secrets": [],
             "upstream": "ok",
-            "degraded_permissions": {},
+            "missing_files": [],
+            "accounts": {owner: dict.fromkeys(EVERY_CLIENT, OK) for owner in (USER, ORG)},
         },
     )
+    assert "ghs_" not in r.text
 
 
-def test_github_mcp_server_being_down_is_not_ready(client: TestClient, world: World) -> None:
+def test_asking_again_mints_nothing_new(client: TestClient, world: World) -> None:
+    client.get("/readyz")
+    client.get("/readyz")
+    assert len(world.github.mints) == 6
+
+
+def test_one_accounts_app_failing_is_named_and_the_rest_is_ready(world: World) -> None:
+    world.github.installations["201"].clear()
+    r = world.start().get("/readyz")
+    assert (r.status_code, r.json()["status"]) == (200, "degraded")
+    assert r.json()["accounts"] == {
+        USER: dict.fromkeys(EVERY_CLIENT, OK),
+        ORG: {"github_readonly": OK, "github": NO_TOKEN, "github_admin": NO_TOKEN},
+    }
+
+
+def test_no_account_working_is_down(client: TestClient, world: World) -> None:
+    world.github.mint_status = 500
+    r = client.get("/readyz")
+    assert (r.status_code, r.json()["status"]) == (503, "down")
+
+
+def test_github_mcp_server_being_down_is_down(client: TestClient, world: World) -> None:
     world.server.down = True
     r = client.get("/readyz")
     assert (r.status_code, r.json()["upstream"]) == (503, "unreachable")
@@ -33,58 +55,33 @@ def test_github_mcp_server_being_down_is_not_ready(client: TestClient, world: Wo
     assert client.get("/healthz").status_code == 200
 
 
-def test_a_lagging_installation_narrows_the_token_and_shows(
-    client: TestClient, world: World
-) -> None:
-    world.github.held["102"] = LAGGING
-    assert ask(client, "github").status_code == 200
-    assert [mint.body for mint in world.github.mints] == [{"permissions": LAGGING}]
+def test_a_permission_the_installation_lacks_is_named(client: TestClient, world: World) -> None:
+    world.github.held["102"] = {"contents": "read", "metadata": "read"}
     r = client.get("/readyz")
-    assert (r.status_code, r.json()["status"]) == (200, "ok-degraded")
-    assert r.json()["degraded_permissions"] == {
-        "github": {
-            "actions": "wanted write, granted read",
-            "checks": "wanted read, granted nothing",
-            "issues": "wanted write, granted nothing",
-            "statuses": "wanted read, granted nothing",
-        }
-    }
+    assert (r.status_code, r.json()["status"]) == (200, "degraded")
+    health = r.json()["accounts"][USER]["github"]
+    assert health["status"] == "lacks permissions"
+    assert health["lacking"]["contents"] == "wanted write, granted read"
+    assert health["lacking"]["issues"] == "wanted write, granted nothing"
 
 
-def test_an_owner_accepting_the_permissions_ends_the_lag(client: TestClient, world: World) -> None:
-    everything, world.github.held["102"] = world.github.held["102"], LAGGING
-    ask(client, "github")
-    assert client.get("/readyz").json()["status"] == "ok-degraded"
-    world.github.held["102"] = everything
-    world.clock.at += LIFETIME
-    ask(client, "github")
-    assert client.get("/readyz").json()["status"] == "ok"
+def test_an_apps_missing_file_stops_only_the_calls_that_need_it(world: World) -> None:
+    (world.files / "example_agent_private_key").unlink()
+    client = world.start()
+    r = client.get("/readyz")
+    # A mistake in the deployment, which it should notice.
+    assert (r.status_code, r.json()["missing_files"]) == (503, ["example_agent_private_key"])
+    assert r.json()["accounts"][ORG]["github"] == NO_TOKEN
+    for owner, client_id in ((USER, "github"), (ORG, "github_readonly")):
+        assert call_tool(client, client_id, "get_commit", owner=owner, repo="x").status_code == 200
+    assert world.server.installations == ["9002", "9101"]
 
 
-def test_the_read_only_client_stays_read_only_on_a_writing_app(
-    client: TestClient, world: World
-) -> None:
-    world.github.held["101"] = LAGGING
-    assert ask(client, "github_readonly").status_code == 200
-    assert [mint.body for mint in world.github.mints] == [
-        {"permissions": dict.fromkeys(LAGGING, "read")}
-    ]
-    lacking = client.get("/readyz").json()["degraded_permissions"]["github_readonly"]
-    assert set(lacking) == set(READ) - set(LAGGING)
-
-
-def test_nothing_but_metadata_is_no_token(client: TestClient, world: World) -> None:
-    world.github.held["102"] = {"metadata": "read", "workflows": "write"}
-    assert ask(client, "github").status_code == 503
-    assert world.github.mints == []
-    # One real permission is enough.
-    world.github.held["102"] = {"metadata": "read", "contents": "read"}
-    assert ask(client, "github").status_code == 200
-
-
-def test_a_token_wider_than_the_narrowed_request_is_discarded(
-    client: TestClient, world: World
-) -> None:
-    world.github.held["102"] = LAGGING
-    world.github.granted["102"] = dict(WRITE)
-    assert ask(client, "github").status_code == 503
+@pytest.mark.parametrize("content", [b"short", b"", b"\xff" * 40])
+def test_a_client_secret_that_cant_be_right_counts_as_missing(world: World, content: bytes) -> None:
+    (world.files / "client_secret_github").write_bytes(content)
+    client = world.start()
+    r = client.get("/readyz")
+    assert (r.status_code, r.json()["missing_files"]) == (503, ["client_secret_github"])
+    assert ask(client, "github", client_secret=content.decode("latin-1")).status_code == 401
+    assert ask(client, "github_admin").status_code == 200

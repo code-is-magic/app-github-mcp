@@ -1,29 +1,22 @@
-"""The token endpoint: who gets a token, with which permissions, and what the answer looks like.
+"""The token endpoint: who gets a token; and what this service asks GitHub for on their behalf.
 
 Each refusal has its near miss beside it: a gate that is only proven to refuse could be refusing
 everything.
 """
 
 import base64
-import json
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
 from app_github_mcp.modules.gateway.adapters.oauth import MAX_FORM
-from app_github_mcp.modules.gateway.application.service import (
-    EXPIRY_SAFETY,
-    MAX_EXPIRES_IN,
-    REFRESH_MARGIN,
-)
+from app_github_mcp.modules.gateway.application.caller_tokens import EXPIRES_IN
 from app_github_mcp.modules.gateway.domain.policy import READ, WRITE, ClientId
-from tests.modules.gateway.conftest import World, ask
-from tests.modules.gateway.fakes import ACCOUNT, SECRETS, WRITER
-from tests.modules.github_app.fakes import LIFETIME, Mint, pem
+from tests.modules.gateway.conftest import World, ask, call_tool, failure
+from tests.modules.gateway.fakes import ORG, SECRETS, USER
+from tests.modules.github_app.fakes import pem
 
 FORM = {"Content-Type": "application/x-www-form-urlencoded"}
 WRONG = "made-up wrong " * 4
@@ -35,62 +28,42 @@ def basic(client_id: ClientId) -> dict[str, str]:
     return {"Authorization": f"Basic {base64.b64encode(pair.encode()).decode()}"}
 
 
-@pytest.mark.parametrize(
-    ("client_id", "app_id", "asked"),
-    [
-        ("github_readonly", "101", {"permissions": dict(READ)}),
-        ("github", "102", {"permissions": dict(WRITE)}),
-        ("github_admin", "103", {}),
-    ],
-)
-def test_a_client_gets_its_own_apps_token_with_its_fixed_permissions(
-    client: TestClient, world: World, client_id: str, app_id: str, asked: dict[str, dict[str, str]]
-) -> None:
-    r = ask(client, client_id)
+def test_a_client_gets_a_token_of_this_service(client: TestClient, world: World) -> None:
+    r = ask(client, "github")
     assert r.status_code == 200
     assert r.headers["Cache-Control"] == "no-store"
-    assert r.json() == {
-        "access_token": f"ghs_fake{app_id}_1",
-        "token_type": "bearer",
-        "expires_in": MAX_EXPIRES_IN.total_seconds(),
-    }
-    path = f"/app/installations/90{app_id[1:]}/access_tokens"
-    assert world.github.mints == [Mint(app_id, path, asked)]
+    answer = r.json()
+    assert answer.pop("access_token").startswith("agm1.github.")
+    assert answer == {"token_type": "bearer", "expires_in": EXPIRES_IN.total_seconds()}
+    # GitHub isn't involved, so an App that fails can't stop a client from getting one.
+    assert world.github.mints == []
 
 
-def test_expires_in_follows_the_real_expiry_at_the_end(client: TestClient, world: World) -> None:
-    first = ask(client, "github").json()
-    world.clock.at += LIFETIME - REFRESH_MARGIN - timedelta(minutes=1)
-    later = ask(client, "github").json()
-    assert later["access_token"] == first["access_token"]
-    left = REFRESH_MARGIN + timedelta(minutes=1) - EXPIRY_SAFETY
-    assert later["expires_in"] == left.total_seconds()
+@pytest.mark.parametrize(
+    ("client_id", "asked"),
+    [
+        ("github_readonly", {"permissions": dict(READ)}),
+        ("github", {"permissions": dict(WRITE)}),
+        ("github_admin", {}),
+    ],
+)
+def test_github_is_asked_for_the_clients_fixed_permissions(
+    client: TestClient, world: World, client_id: ClientId, asked: dict[str, dict[str, str]]
+) -> None:
+    call_tool(client, client_id, "get_commit", owner=ORG, repo="x")
+    (mint,) = world.github.mints
+    assert mint.body == asked
 
 
-def test_a_token_is_reused_until_it_is_about_to_expire(client: TestClient, world: World) -> None:
-    first = ask(client, "github").json()["access_token"]
-    assert ask(client, "github").json()["access_token"] == first
-    world.clock.at += LIFETIME - REFRESH_MARGIN
-    assert ask(client, "github").json()["access_token"] != first
-    assert len(world.github.mints) == 2
-
-
-def test_asking_all_at_once_mints_one_token(client: TestClient, world: World) -> None:
-    with ThreadPoolExecutor(8) as pool:
-        answers = list(pool.map(lambda _: ask(client, "github").json()["access_token"], range(16)))
-    assert len(set(answers)) == 1
-    assert len(world.github.mints) == 1
-
-
-def test_clients_do_not_share_a_token_even_of_one_app(world: World) -> None:
-    client = world.start(ACCOUNT.model_copy(update={"readonly_app": WRITER}))
-    answers = [ask(client, client_id).json()["access_token"] for client_id in SECRETS]
-    assert len(set(answers)) == 3
-    asked = [(mint.app_id, mint.body) for mint in world.github.mints]
-    assert asked[:2] == [
-        ("102", {"permissions": dict(READ)}),
-        ("102", {"permissions": dict(WRITE)}),
+def test_clients_do_not_share_a_token_even_of_one_app(client: TestClient, world: World) -> None:
+    for client_id in ("github", "github_admin"):
+        call_tool(client, client_id, "get_commit", owner=ORG, repo="x")
+    assert [(mint.app_id, mint.body) for mint in world.github.mints] == [
+        ("201", {"permissions": dict(WRITE)}),
+        ("201", {}),
     ]
+    first, second = (request.headers["Authorization"] for request in world.server.seen)
+    assert first != second
 
 
 @pytest.mark.parametrize(
@@ -159,7 +132,7 @@ def test_a_declared_length_over_the_limit_is_refused(client: TestClient, world: 
     assert world.github.mints == []
 
 
-def test_a_body_of_no_declared_length_is_counted_too(client: TestClient) -> None:
+def test_a_streamed_body_is_counted_as_it_arrives(client: TestClient) -> None:
     form = f"grant_type=client_credentials&client_id=github&client_secret={SECRETS['github']}"
 
     def chunks(padding: int) -> Iterator[bytes]:
@@ -178,48 +151,14 @@ def test_a_body_of_no_declared_length_is_counted_too(client: TestClient) -> None
     [{**WRITE, "workflows": "write"}, {"contents": "write"}],
     ids=["broader", "narrower"],
 )
-def test_a_token_that_differs_from_the_request_is_never_given_out(
+def test_a_token_that_differs_from_the_request_is_never_used(
     client: TestClient, world: World, carried: dict[str, str]
 ) -> None:
     world.github.granted["102"] = carried
     with capture_logs() as logs:
-        r = ask(client, "github")
-    assert (r.status_code, r.json()["error"]) == (503, "temporarily_unavailable")
-    assert "ghs_" not in f"{r.text}{logs}"
-
-
-def test_github_refusing_is_said_and_is_not_kept(client: TestClient, world: World) -> None:
-    world.github.mint_status = 422
-    assert ask(client, "github").status_code == 503
-    world.github.mint_status = 201
-    assert ask(client, "github").status_code == 200
-
-
-def test_a_client_whose_files_are_missing_is_refused_and_the_others_work(world: World) -> None:
-    (world.files / "example_admin_private_key").unlink()
-    client = world.start()
-    assert ask(client, "github_admin").status_code == 401
-    assert ask(client, "github").status_code == 200
-    r = client.get("/readyz")
-    assert (r.status_code, r.json()["status"]) == (503, "degraded")
-    assert r.json()["missing_secrets"] == ["example_admin_private_key"]
-    assert r.json()["clients"] == ["github", "github_readonly"]
-
-
-@pytest.mark.parametrize("content", [b"short", b"", b"\xff" * 40])
-def test_a_client_secret_that_cant_be_right_counts_as_missing(world: World, content: bytes) -> None:
-    (world.files / "client_secret_github").write_bytes(content)
-    client = world.start()
-    assert client.get("/readyz").json()["missing_secrets"] == ["client_secret_github"]
-    assert ask(client, "github", client_secret=content.decode("latin-1")).status_code == 401
-
-
-def test_the_record_holds_hashes_never_tokens(client: TestClient, world: World) -> None:
-    token = ask(client, "github").json()["access_token"]
-    raw = (world.directory / "state" / "issued.json").read_text()
-    assert token not in raw
-    (entry,) = json.loads(raw).values()
-    assert entry["client_id"] == "github"
+        text = failure(call_tool(client, "github", "get_commit", owner=USER, repo="x"))
+    assert world.server.seen == []
+    assert "ghs_" not in f"{text}{logs}"
 
 
 def test_no_log_line_has_a_secret_a_token_or_a_key(client: TestClient, world: World) -> None:
@@ -227,9 +166,11 @@ def test_no_log_line_has_a_secret_a_token_or_a_key(client: TestClient, world: Wo
     with capture_logs() as logs:
         token = ask(client, "github").json()["access_token"]
         ask(client, "github", client_secret=WRONG)
+        call_tool(client, "github", "get_commit", owner=USER, repo="x")
         world.github.mint_status = 500
-        ask(client, "github_admin")
+        call_tool(client, "github_admin", "get_commit", owner=USER, repo="x")
     assert {line["event"] for line in logs} == {
+        "call",
         "the App's installation lacks permissions",
         "no token from GitHub",
     }

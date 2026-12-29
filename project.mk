@@ -20,10 +20,10 @@
 
 # A check of your own that a PR has to pass in CI, beside the template's (docs/template/core.md, "An
 # end-to-end check of your own"):
-# SMOKE_CHECKS += e2e
+SMOKE_CHECKS += e2e
 
 ifeq ($(IN_DEVCONTAINER),1)
-# .PHONY: seed
-# seed: ## load example data
-# 	uv --directory python run python -m mypackage.seed
+.PHONY: e2e
+e2e: ## the built image in front of the real github-mcp-server, without credentials
+	python3 tools/e2e.py
 endif

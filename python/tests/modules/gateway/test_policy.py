@@ -4,9 +4,9 @@ import pytest
 from pydantic import ValidationError
 
 from app_github_mcp.modules.gateway.domain.policy import POLICIES, READ, WRITE
-from app_github_mcp.modules.gateway.settings import Account, file_names
+from app_github_mcp.modules.gateway.settings import Account, GatewaySettings, file_names
 from app_github_mcp.modules.github_app.domain.permissions import RANK, narrow
-from tests.modules.gateway.fakes import ACCOUNT, ADMIN, READER, WRITER
+from tests.modules.gateway.fakes import ACCOUNTS, ADMIN, READER, UPSTREAM, WRITER
 
 # A made-up App that backs both the read-only and the write client: the widest either may ask for.
 # Written out, so that a change of what a client asks for has to be made here too.
@@ -94,7 +94,7 @@ def test_clients_of_one_app_share_its_files_and_nothing_else() -> None:
 
 
 def test_each_client_has_its_own_app() -> None:
-    assert [ACCOUNT.app_for(client_id) for client_id in POLICIES] == [READER, WRITER, ADMIN]
+    assert [ACCOUNTS[0].app_for(client_id) for client_id in POLICIES] == [READER, WRITER, ADMIN]
 
 
 @pytest.mark.parametrize(
@@ -110,4 +110,11 @@ def test_each_client_has_its_own_app() -> None:
 )
 def test_an_account_that_cant_be_right_stops_the_app(wrong: dict[str, str]) -> None:
     with pytest.raises(ValidationError):
-        Account.model_validate({**ACCOUNT.model_dump(), **wrong})
+        Account.model_validate({**ACCOUNTS[0].model_dump(), **wrong})
+
+
+def test_an_owner_can_be_listed_once() -> None:
+    again = ACCOUNTS[0].model_copy(update={"owner": ACCOUNTS[0].owner.upper()})
+    for accounts in ((), (*ACCOUNTS, again)):
+        with pytest.raises(ValidationError):
+            GatewaySettings.model_validate({"upstream": UPSTREAM, "accounts": accounts})

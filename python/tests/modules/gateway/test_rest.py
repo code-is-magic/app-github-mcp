@@ -1,138 +1,193 @@
-"""The MCP front: only a bearer issued here reaches github-mcp-server, and read-only is forced."""
+"""The MCP front: who gets through, on which paths, and what goes on and comes back."""
+
+import json
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
-from app_github_mcp.modules.gateway.adapters import rest
-from tests.modules.gateway.conftest import World, ask, bearer
-from tests.modules.gateway.fakes import ACCOUNT
-from tests.modules.github_app.fakes import LIFETIME
+from app_github_mcp.modules.gateway.adapters import mcp
+from app_github_mcp.modules.gateway.application.caller_tokens import EXPIRES_IN, GRACE
+from tests.modules.gateway.conftest import World, ask, bearer, call_tool, message
+from tests.modules.gateway.fakes import ORG, SECRETS, STRANGER, USER
+from tests.modules.github_app.fakes import pem
 
-INITIALIZE = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+LIST = message("tools/list")
 
 
 @pytest.mark.parametrize(
     "path", ["/", "/mcp", "/readonly", "/x/repos", "/.well-known/oauth-protected-resource", "/docs"]
 )
 def test_every_path_wants_a_bearer(client: TestClient, world: World, path: str) -> None:
-    for r in (client.get(path), client.post(path, json=INITIALIZE)):
+    for r in (client.get(path), client.post(path, json=LIST)):
         assert r.status_code == 401
         assert "invalid_token" in r.headers["WWW-Authenticate"]
     assert world.server.seen == []
 
 
-@pytest.mark.parametrize("header", ["Bearer ghs_someoneelses", "Bearer ", "Basic x", "Bearer"])
-def test_a_token_that_was_not_issued_here_is_refused(
-    client: TestClient, world: World, header: str
-) -> None:
-    ask(client, "github")
-    r = client.post("/", json=INITIALIZE, headers={"Authorization": header})
-    assert r.status_code == 401
+def test_only_a_token_issued_here_gets_through(client: TestClient, world: World) -> None:
+    good = bearer(client, "github")["Authorization"]
+    head, _, signature = good.rpartition(".")
+    client_id, expires = head.split(".")[1:]
+    wrong = [
+        "Bearer ghs_someoneelses",
+        "Bearer ",
+        "Bearer",
+        good.replace("Bearer", "Basic"),
+        f"{head}.{'0' * len(signature)}",
+        good.replace(client_id, "github_admin"),
+        good.replace(client_id, "root"),
+        good.replace(expires, str(int(expires) + 1)),
+        f"{good}.x",
+    ]
+    for header in wrong:
+        assert client.post("/", json=LIST, headers={"Authorization": header}).status_code == 401
+    assert world.server.seen == []
+    assert client.post("/", json=LIST, headers={"Authorization": good}).status_code == 200
+
+
+def test_a_token_expires(client: TestClient, world: World) -> None:
+    headers = bearer(client, "github")
+    world.clock.at += EXPIRES_IN + GRACE - timedelta(seconds=1)
+    assert client.post("/", json=LIST, headers=headers).status_code == 200
+    world.clock.at += timedelta(seconds=1)
+    assert client.post("/", json=LIST, headers=headers).status_code == 401
+
+
+def test_a_token_survives_a_restart_but_not_a_new_secret(client: TestClient, world: World) -> None:
+    headers = bearer(client, "github")
+    assert world.start().post("/", json=LIST, headers=headers).status_code == 200
+    (world.files / "client_secret_github").write_text("another made-up secret " * 4)
+    assert world.start().post("/", json=LIST, headers=headers).status_code == 401
+
+
+def test_a_caller_never_sees_or_sends_a_github_token(client: TestClient, world: World) -> None:
+    mine = bearer(client, "github")["Authorization"]
+    assert "ghs_" not in mine
+    r = call_tool(client, "github", "get_commit", owner=USER, repo="x")
+    (seen,) = world.server.seen
+    assert seen.headers["Authorization"] == "Bearer ghs_9002_1"
+    assert mine.removeprefix("Bearer ") not in str(seen.headers)
+    assert "ghs_" not in f"{r.headers}{r.text}"
+
+
+@pytest.mark.parametrize(
+    "path", ["/", "/mcp", "/mcp/", "/readonly", "/x/repos", "/x/repos/readonly"]
+)
+def test_the_servers_own_paths(client: TestClient, world: World, path: str) -> None:
+    r = client.post(path, json=LIST, headers=bearer(client, "github"))
+    assert (r.status_code, r.headers["Content-Type"]) == (200, "text/event-stream")
+    assert json.loads(r.text.split("data: ")[1])["result"] == {"path": path}
+    assert (r.headers["Mcp-Kept"], "X-Dropped" in r.headers) == ("yes", False)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/insiders", "/x/repos/insiders", "/x/repos/insiders/readonly", "/mcp%3Ffeatures=x", "/a"],
+)
+def test_no_other_path_exists(client: TestClient, world: World, path: str) -> None:
+    assert client.post(path, json=LIST, headers=bearer(client, "github")).status_code == 404
     assert world.server.seen == []
 
 
-def test_an_issued_bearer_is_passed_on(client: TestClient, world: World) -> None:
-    headers = bearer(client, "github")
-    r = client.post("/mcp?x=1", json=INITIALIZE, headers={**headers, "TE": "trailers"})
-    assert (r.status_code, r.json()["result"]) == (200, {"path": "/mcp"})
-    assert r.headers["X-From"] == "upstream"
-    (seen,) = world.server.seen
-    assert str(seen.url) == "http://mcp.test:8082/mcp?x=1"
-    assert seen.headers["Authorization"] == headers["Authorization"]
-    assert seen.headers["Host"] == "mcp.test:8082"
-    assert "TE" not in seen.headers
+@pytest.mark.parametrize("method", ["GET", "DELETE", "PUT"])
+def test_there_is_nothing_but_post(client: TestClient, method: str) -> None:
+    r = client.request(method, "/mcp", headers=bearer(client, "github"))
+    assert (r.status_code, r.headers["Allow"]) == (405, "POST")
 
 
-def test_an_escaped_question_mark_stays_in_the_path(client: TestClient, world: World) -> None:
-    client.post("/mcp%3Fx=1", json=INITIALIZE, headers=bearer(client, "github"))
+def test_nothing_that_adds_tools_goes_on(client: TestClient, world: World) -> None:
+    headers = {
+        **bearer(client, "github"),
+        "X-MCP-Insiders": "true",
+        "X-MCP-Features": "x",
+        "Cookie": "made=up",
+        "X-MCP-Toolsets": "repos",
+        "MCP-Protocol-Version": "2025-06-18",
+    }
+    client.post("/mcp?features=x", json=LIST, headers=headers)
     (seen,) = world.server.seen
-    assert (seen.url.path, seen.url.query) == ("/mcp?x=1", b"")
+    assert str(seen.url) == "http://mcp.test:8082/mcp"
+    assert not {"x-mcp-insiders", "x-mcp-features", "cookie"} & set(seen.headers)
+    assert (seen.headers["X-MCP-Toolsets"], seen.headers["MCP-Protocol-Version"]) == (
+        "repos",
+        "2025-06-18",
+    )
 
 
 def test_read_only_is_forced_whatever_the_caller_says(client: TestClient, world: World) -> None:
-    world.github.held["101"] = {"contents": "write", "metadata": "read"}  # narrowed or not
     headers = {**bearer(client, "github_readonly"), "X-MCP-Readonly": "false"}
-    assert client.post("/", json=INITIALIZE, headers=headers).status_code == 200
-    (seen,) = world.server.seen
-    assert seen.headers.get_list("X-MCP-Readonly") == ["true"]
+    client.post("/", json=LIST, headers=headers)
+    client.post("/", json=LIST, headers=bearer(client, "github"))
+    forced, not_forced = world.server.seen
+    assert forced.headers.get_list("X-MCP-Readonly") == ["true"]
+    assert "X-MCP-Readonly" not in not_forced.headers
 
 
-def test_the_write_client_is_not_made_read_only(client: TestClient, world: World) -> None:
-    client.post("/", json=INITIALIZE, headers=bearer(client, "github"))
-    (seen,) = world.server.seen
-    assert "X-MCP-Readonly" not in seen.headers
-
-
-def test_an_expired_token_is_refused(client: TestClient, world: World) -> None:
-    headers = bearer(client, "github")
-    world.clock.at += LIFETIME
-    assert client.post("/", json=INITIALIZE, headers=headers).status_code == 401
+def test_a_batch_is_refused(client: TestClient, world: World) -> None:
+    r = client.post("/", json=[LIST, LIST], headers=bearer(client, "github"))
+    assert (r.status_code, r.json()["error"]["code"]) == (400, -32600)
+    assert "batches" in r.json()["error"]["message"]
     assert world.server.seen == []
 
 
-def test_issued_tokens_survive_a_restart(client: TestClient, world: World) -> None:
-    headers = bearer(client, "github")
-    assert world.start().post("/", json=INITIALIZE, headers=headers).status_code == 200
-
-
-def test_a_token_ends_with_the_app_or_account_it_was_issued_for(
-    client: TestClient, world: World
-) -> None:
-    headers = bearer(client, "github")
-    for change in ({"write_app": "example-admin"}, {"owner": "another-user"}):
-        again = world.start(ACCOUNT.model_copy(update=change))
-        assert again.post("/", json=INITIALIZE, headers=headers).status_code == 401
-    # The same name for another App.
-    (world.files / "example_writer_app_id").write_text("999")
-    assert world.start().post("/", json=INITIALIZE, headers=headers).status_code == 401
-    assert world.server.seen == []
-
-
-def test_no_argument_token_or_answer_is_logged(
-    client: TestClient, world: World, capfd: pytest.CaptureFixture[str]
-) -> None:
-    private = "made-up private text"
-    call = {**INITIALIZE, "method": "tools/call", "params": {"arguments": {"body": private}}}
-    headers = {**bearer(client, "github"), "X-Private": private}
-    with capture_logs() as logs:
-        client.post("/", params={"q": private}, json=call, headers=headers)
-        world.server.down = True
-        client.post("/", params={"q": private}, json=call, headers=headers)
-    everything = f"{logs}{''.join(capfd.readouterr())}"
-    assert private not in everything
-    assert "ghs_" not in everything
-
-
-def test_an_unreadable_record_counts_as_empty(client: TestClient, world: World) -> None:
-    headers = bearer(client, "github")
-    (world.directory / "state" / "issued.json").write_text("{not json")
-    with capture_logs() as logs:
-        again = world.start()
-    assert [line["event"] for line in logs] == ["record of issued tokens unreadable"]
-    assert again.post("/", json=INITIALIZE, headers=headers).status_code == 401
-
-
-def test_a_record_that_cant_be_saved_is_said_and_still_counts(world: World) -> None:
-    (world.directory / "state").write_text("a file where the directory should be")
-    client = world.start()
-    with capture_logs() as logs:
-        headers = bearer(client, "github")
-    assert [line["event"] for line in logs] == ["record of issued tokens not saved"]
-    assert client.post("/", json=INITIALIZE, headers=headers).status_code == 200
+def test_a_new_protocols_result_says_what_it_is(client: TestClient) -> None:
+    headers = {**bearer(client, "github"), "MCP-Protocol-Version": "2026-07-28"}
+    r = client.post("/", json=message("tools/call", name="get_me"), headers=headers)
+    assert r.json()["result"]["resultType"] == "complete"
 
 
 def test_github_mcp_server_being_down_is_a_502(client: TestClient, world: World) -> None:
     headers = bearer(client, "github")
     world.server.down = True
-    assert client.post("/", json=INITIALIZE, headers=headers).status_code == 502
+    assert client.post("/", json=LIST, headers=headers).status_code == 502
 
 
 def test_a_body_over_the_limit_is_refused(
-    client: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rest, "MAX_BODY", 10)
+    monkeypatch.setattr(mcp, "MAX_BODY", 10)
     headers = bearer(client, "github")
     assert client.post("/", content=b"x" * 11, headers=headers).status_code == 413
-    assert client.post("/", content=b"x" * 10, headers=headers).status_code == 200
-    assert len(world.server.seen) == 1
+    assert client.post("/", content=b"x" * 10, headers=headers).status_code == 400
+
+
+def test_the_log_says_who_did_what_and_nothing_private(client: TestClient, world: World) -> None:
+    private = "made-up private text"
+    with capture_logs() as logs:
+        token = ask(client, "github").json()["access_token"]
+        call_tool(
+            client,
+            "github",
+            "issue_write",
+            owner=ORG,
+            repo="made-up-repo",
+            body=private,
+        )
+        call_tool(client, "github", "get_commit", owner=STRANGER, repo="x", sha=private)
+        call_tool(client, "github", "create_branch", owner=STRANGER, repo="x", branch=private)
+        call_tool(client, "github", private, owner=USER)
+        client.post("/", content=private, headers=bearer(client, "github"))
+        client.post("/", json=message(private), headers=bearer(client, "github"))
+        client.post("/", json=LIST, headers=bearer(client, "github"))
+        world.github.mint_status = 500
+        call_tool(client, "github_admin", "get_commit", owner=USER, repo="x")
+    calls = [
+        (line.get("call"), line.get("owner"), line["result"])
+        for line in logs
+        if line["event"] == "call"
+    ]
+    assert calls == [
+        ("issue_write", ORG, 200),
+        ("get_commit", USER, 200),  # whose token it was
+        ("create_branch", None, "refused"),
+        ("unknown tool", None, "invalid"),
+        (None, None, "malformed"),
+        ("unknown method", None, "invalid"),
+        ("tools/list", "-", 200),
+        ("get_commit", None, "refused"),
+    ]
+    everything = str(logs)
+    for secret in (private, "made-up-repo", STRANGER, token, "ghs_", SECRETS["github"], pem()):
+        assert secret not in everything

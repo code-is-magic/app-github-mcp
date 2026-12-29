@@ -8,23 +8,16 @@ from pathlib import Path
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import JsonValue
 
 from app_github_mcp.main import create_app
 from app_github_mcp.modules.gateway.domain.policy import ClientId
 from app_github_mcp.modules.gateway.module import build_module
-from app_github_mcp.modules.gateway.settings import Account
 from app_github_mcp.modules.github_app.adapters.http import GithubAppHttp
 from app_github_mcp.modules.github_app.settings import GithubAppSettings
 from app_github_mcp.settings import Settings
 from tests.conftest import FixedClock
-from tests.modules.gateway.fakes import (
-    ACCOUNT,
-    SECRETS,
-    FakeMcpServer,
-    github_api,
-    settings_in,
-    write_files,
-)
+from tests.modules.gateway.fakes import SECRETS, FakeMcpServer, github_api, settings_in, write_files
 from tests.modules.github_app.fakes import GithubApi
 
 
@@ -42,13 +35,13 @@ class World:
     def files(self) -> Path:
         return self.directory / "files"
 
-    def start(self, account: Account = ACCOUNT) -> TestClient:
+    def start(self) -> TestClient:
         """Start the service as it finds the world now; it stops when the test ends."""
         github = GithubAppHttp(
             GithubAppSettings(), self.clock, transport=httpx2.MockTransport(self.github.handler)
         )
         module = build_module(
-            settings_in(self.directory, account),
+            settings_in(self.directory),
             github,
             self.clock,
             transport=httpx2.MockTransport(self.server.handler),
@@ -79,5 +72,30 @@ def ask(client: TestClient, client_id: str, **form: str) -> httpx2.Response:
 
 
 def bearer(client: TestClient, client_id: ClientId) -> dict[str, str]:
-    """The header of a caller that got its token."""
-    return {"Authorization": f"Bearer {ask(client, client_id).json()['access_token']}"}
+    """The headers of a caller that got its token."""
+    return {
+        "Authorization": f"Bearer {ask(client, client_id).json()['access_token']}",
+        "Accept": "application/json, text/event-stream",
+    }
+
+
+def message(method: str, **params: JsonValue) -> dict[str, JsonValue]:
+    return {"jsonrpc": "2.0", "id": 7, "method": method, "params": params}
+
+
+def call_tool(
+    client: TestClient, client_id: ClientId, name: str, /, **arguments: JsonValue
+) -> httpx2.Response:
+    """Call a tool as ``client_id``."""
+    body = message("tools/call", name=name, arguments=arguments)
+    return client.post("/mcp", json=body, headers=bearer(client, client_id))
+
+
+def failure(response: httpx2.Response) -> str:
+    """The text of a tool call that this service answered itself, as a failure."""
+    assert response.status_code == 200
+    answer = response.json()
+    assert answer["id"] == 7
+    assert answer["result"]["isError"] is True
+    (content,) = answer["result"]["content"]
+    return content["text"]
