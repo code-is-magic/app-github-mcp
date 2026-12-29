@@ -1,0 +1,22 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: v2.8.0
+_src_path: gh:Richard-Lynch/template-core
+admin_bypass: false
+ask_targets:
+- repo-apply
+- bootstrap
+codeowners: '@code-is-magic/maintainers'
+description: 'GitHub MCP for several accounts: every call uses the right GitHub App
+    token'
+features: []
+has_docs: false
+interfaces:
+- rest
+kind: app
+package_name: app_github_mcp
+project_name: app-github-mcp
+python_example: false
+python_version: '3.14'
+repo_owner: code-is-magic
+stacks:
+- python
