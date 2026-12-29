@@ -56,6 +56,8 @@ class FakeMcpServer:
 
     seen: list[httpx2.Request] = field(default_factory=list)
     down: bool = False
+    answers: dict[str, dict[str, JsonValue] | int] = field(default_factory=dict)
+    """Per installation (whose token came), the answer's result or error, or its HTTP status."""
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         if self.down:
@@ -64,7 +66,10 @@ class FakeMcpServer:
         if request.method == "GET":
             return httpx2.Response(405)
         self.seen.append(request)
-        body = {"jsonrpc": "2.0", "id": 1, "result": {"path": request.url.path}}
+        answer = self.answers.get(self.installations[-1], {"result": {"path": request.url.path}})
+        if isinstance(answer, int):
+            return httpx2.Response(answer, text="made-up private text")
+        body = {"jsonrpc": "2.0", "id": 1, **answer}
         return httpx2.Response(
             200,
             headers={"Content-Type": "text/event-stream", "Mcp-Kept": "yes", "X-Dropped": "yes"},
@@ -93,5 +98,25 @@ def write_files(directory: Path) -> None:
                 (directory / name).write_text(f"{value}\n")
 
 
-def settings_in(directory: Path) -> GatewaySettings:
-    return GatewaySettings(upstream=UPSTREAM, accounts=ACCOUNTS, secrets_dir=directory / "files")
+def settings_in(directory: Path, accounts: int = len(ACCOUNTS)) -> GatewaySettings:
+    """The settings for the first ``accounts``."""
+    return GatewaySettings(
+        upstream=UPSTREAM, accounts=ACCOUNTS[:accounts], secrets_dir=directory / "files"
+    )
+
+
+def found(
+    *items: dict[str, JsonValue], total: int | None = None, cut: bool = False
+) -> dict[str, JsonValue]:
+    """github-mcp-server's answer to a search."""
+    page = {
+        "total_count": len(items) if total is None else total,
+        "incomplete_results": cut,
+        "items": [*items],
+    }
+    return said(json.dumps(page))
+
+
+def said(text: str, *, failed: bool = False) -> dict[str, JsonValue]:
+    """github-mcp-server's answer to a tool call."""
+    return {"result": {"content": [{"type": "text", "text": text}], "isError": failed}}

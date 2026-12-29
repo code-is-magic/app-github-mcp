@@ -83,6 +83,21 @@ What this service does about it:
 - It calls a search limited to one owner only if a qualifier stands alone between spaces and the text
   has none of what it knows to be read in different ways: brackets, `OR`, `NOT`, `|`, a backslash, a
   regular expression, an owner's qualifier in or at quotes, a qualifier that isn't in
-  `domain/searches.py`'s list of those that only narrow a search, or any character beyond ASCII that isn't a letter,
-  a mark or a number. Every other search counts as one of all accounts. This is a rule about the
-  text, not a copy of GitHub's parser, which isn't public.
+  `domain/searches.py`'s list of those that only narrow a search, or any character beyond ASCII that
+  isn't a letter, a mark or a number. Every other search counts as one of all accounts. This is a
+  rule about the text, not a copy of GitHub's parser, which isn't public.
+  GitHub takes `or` and `not` in lower case for plain words, in every mode that the server uses
+  (tried on 2026-12-29).
+- It puts an `owner` that the server would ignore into the text as `user:`. It refuses an `owner`
+  with a text that has an `OR` or names another owner: in GitHub's advanced mode, which the server
+  uses for `field.` qualifiers, `repo:a/b x OR y` also finds things outside `a/b`. A `repo` without
+  an `owner` is refused as well: the server would ignore it.
+
+From protocol `2026-07-28` on, every tool has an output schema and its result `structuredContent`.
+An answer merged from several accounts and this service's `get_me` don't fit theirs, so the tool list
+that this service passes on leaves those schemas out and says in the descriptions what the answers
+are. An older client gets neither from the server.
+
+A search is `{"total_count", "incomplete_results", "items"}` as JSON text. `fields` leaves only the
+chosen fields in the items. Its error texts can repeat the search, so a merged answer gives reasons in
+this service's words. `get_teams` reads the first 100 organisations, and 100 teams of each.

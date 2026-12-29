@@ -9,7 +9,7 @@ accounts are searched, which loses nothing.
 import re
 import unicodedata
 
-from app_github_mcp.modules.gateway.domain.calls import Call
+from app_github_mcp.modules.gateway.domain.calls import Call, RefusedError
 
 # The two tools that have ``owner`` and ``repo`` arguments; the others ignore them.
 _WITH_OWNER = {"search_issues", "search_pull_requests"}
@@ -21,7 +21,10 @@ _CLEAR = re.compile(
 )
 # What could turn a qualifier around, add an alternative or make it part of something else, wherever
 # it is: brackets, operators, an escaped quote, the start of a regular expression.
-_UNCLEAR = re.compile(r"[()|\\]|\b(OR|NOT)\b|(^|[ :-])/", re.IGNORECASE)
+# GitHub takes "or" and "not" in lower case for plain words.
+_UNCLEAR = re.compile(r"[()|\\]|\b(OR|NOT)\b|(^|[ :-])/")
+# What makes a search find things outside the owner in front of it: "user:a x OR y".
+_ALTERNATIVE = re.compile(r"\bOR\b|\|")
 # The qualifiers that only ever narrow a search. One that isn't here might name an owner.
 _NARROWING = frozenset(
     [
@@ -86,19 +89,30 @@ _NARROWING = frozenset(
 def scoped(call: Call) -> Call:
     """``call``, truly limited to its ``owner`` argument.
 
-    github-mcp-server ignores that argument without a ``repo`` beside it, and would search all that
-    the token can see.
+    github-mcp-server ignores that argument without a ``repo`` beside it or with a ``repo:`` in the
+    text, and would search all that the token can see.
+
+    Raises:
+        RefusedError: the text can't be limited to that owner.
     """
     arguments = call.arguments
     query, owner = arguments.get("query"), arguments.get("owner")
-    if call.tool not in _WITH_OWNER or arguments.get("repo"):
+    if call.tool not in _WITH_OWNER:
         return call
+    if arguments.get("repo") and not owner:
+        text = "'repo' needs the 'owner' beside it"  # github-mcp-server would ignore it
+        raise RefusedError(text)
     if not (isinstance(query, str) and query and isinstance(owner, str) and owner):
         return call
-    limited = f"user:{owner} {query}"
-    if _SCOPE.search(query) or limited_to(limited) != owner.lower():
-        return call  # the text decides
-    return call.with_arguments(query=limited)
+    if _ALTERNATIVE.search(query):
+        text = "with OR in the text, leave 'owner' out and write user:NAME into every alternative"
+        raise RefusedError(text)
+    if _SCOPE.search(query):
+        if limited_to(query, owner) != owner.lower():
+            text = "the text has a repo:, org: or user: of its own: leave 'owner' out"
+            raise RefusedError(text)
+        return call
+    return call if arguments.get("repo") else call.with_arguments(query=f"user:{owner} {query}")
 
 
 def owner_beside(call: Call) -> str | None:

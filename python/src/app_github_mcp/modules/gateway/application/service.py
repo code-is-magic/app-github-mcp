@@ -2,6 +2,7 @@
 
 import asyncio
 import hmac
+from collections.abc import Mapping
 
 from pydantic import SecretStr
 
@@ -20,18 +21,27 @@ from app_github_mcp.modules.gateway.domain.routing import (
     target,
 )
 from app_github_mcp.modules.gateway.ports.inbound import (
+    AskEach,
     Forward,
     GatewayUseCases,
+    Identity,
     InvalidClientError,
+    Outcome,
     Owners,
 )
 from app_github_mcp.modules.gateway.ports.outbound import Account, Deployment, McpServer
-from app_github_mcp.modules.github_app.ports.outbound import GithubAppPort
+from app_github_mcp.modules.github_app.ports.outbound import GithubAppPort, InstallationToken
 
 # Compared with when the client is unknown, so that the time to refuse doesn't say which ids exist.
 _NOBODYS_SECRET = SecretStr("x" * 48)
 # github-mcp-server wants a token shaped like GitHub's even for what needs none. Not a real one.
 NO_TOKEN = Forward(SecretStr("ghs_" + "0" * 36), account="-")
+
+_ACCESS: Mapping[ClientId, str] = {
+    "github_readonly": "read only",
+    "github": "read; write contents, issues, pull requests and Actions",
+    "github_admin": "everything that each account's GitHub App may do",
+}
 
 
 class GatewayService(GatewayUseCases):
@@ -59,7 +69,7 @@ class GatewayService(GatewayUseCases):
         client_id = caller_tokens.holder(token, self._secrets, self._clock.now())
         return POLICIES[client_id] if client_id is not None else None
 
-    async def route(self, policy: Policy, call: Call) -> Forward | Owners:
+    async def route(self, policy: Policy, call: Call) -> Outcome:
         match target(call, policy):
             case NoOwner():
                 return NO_TOKEN
@@ -70,14 +80,10 @@ class GatewayService(GatewayUseCases):
                 chosen = [name for name in names if name.lower().startswith(prefix.lower())]
                 return Owners(tuple(chosen))
             case Everyone():
-                text = (
-                    "this can't be asked for all accounts at once yet: limit a search to one of"
-                    f" {self._covered()}, with repo:, org: or user:"
-                )
-                raise RefusedError(text)
+                return await self._for_everyone(policy)
             case Myself():
-                text = f"this server is no GitHub user; it covers {self._covered()}"
-                raise RefusedError(text)
+                names = tuple(account.owner for account in self._accounts.values())
+                return Identity(names, _ACCESS[policy.client_id])
 
     async def readiness(self) -> Readiness:
         clients = [POLICIES[client_id] for client_id in self._secrets]
@@ -128,6 +134,30 @@ class GatewayService(GatewayUseCases):
             )
             raise RefusedError(text) from None
         return Forward(token.token, account.owner)
+
+    async def _for_everyone(self, policy: Policy) -> Forward | AskEach:
+        """Ask with every account's token.
+
+        Raises:
+            RefusedError: there is none.
+        """
+        accounts = tuple(self._accounts.values())
+        if len(accounts) == 1:
+            return await self._for_owner(policy, accounts[0].owner, writes=False)
+        tokens = await asyncio.gather(*(self._token_or_none(policy, a) for a in accounts))
+        found = list(zip(accounts, tokens, strict=True))
+        sides = tuple(Forward(t.token, a.owner) for a, t in found if t is not None)
+        without = tuple(a.owner for a, t in found if t is None)
+        if not sides:
+            text = "no account can be asked right now: GitHub gave this server no token"
+            raise RefusedError(text)
+        return AskEach(sides, without)
+
+    async def _token_or_none(self, policy: Policy, account: Account) -> InstallationToken | None:
+        try:
+            return await self._tokens.get(policy, account)
+        except NoTokenError:
+            return None  # logged where it failed; the answer says that the account is missing
 
     async def _for_stranger(self, policy: Policy, owner: str, *, writes: bool) -> Forward:
         """Read what is public of an account that isn't configured, with any token that works.

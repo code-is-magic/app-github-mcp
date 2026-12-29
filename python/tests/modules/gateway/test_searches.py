@@ -7,7 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import JsonValue
 
-from app_github_mcp.modules.gateway.domain.calls import Call, parse
+from app_github_mcp.modules.gateway.domain.calls import Call, RefusedError, parse
 from app_github_mcp.modules.gateway.domain.searches import limited_to, owner_beside, scoped
 
 
@@ -24,6 +24,7 @@ from app_github_mcp.modules.gateway.domain.searches import limited_to, owner_bes
         'label:"needs triage" ORG:acme',
         "org:acme -label:bug",
         "org:acme AND bug",
+        "why does it not start or stop org:acme",
     ],
 )
 def test_limited(query: str) -> None:
@@ -69,9 +70,8 @@ def test_limited(query: str) -> None:
         "/the org:acme way/",
         "content:/the org:acme way/",
         "org:acme a|b",
-        "org:acme or x",
-        "why does it not start or stop org:acme",
-        "org:acme not x",
+        "org:acme OR x",
+        "org:acme NOT x",
         "org:acme owner:other",
         "org:acme enterprise:other",
         "org:acme TypeError: x",
@@ -141,14 +141,32 @@ def test_an_owner_alone_is_put_into_the_text(tool: str) -> None:
     "call",
     [
         search("search_issues", query="a bug", owner="acme", repo="tool"),
-        search("search_issues", query="a bug org:other", owner="acme"),
-        search("search_issues", query="a OR b", owner="acme"),
+        search("search_issues", query="a bug org:Acme", owner="acme"),
         search("search_issues", query="", owner="acme"),
         search("search_issues", query="a bug"),
         search("search_code", query="a bug", owner="acme"),
         search("list_issues", query="a bug", owner="acme"),
     ],
-    ids=["repo-too", "own-scope", "or", "no-text", "no-owner", "no-such-argument", "no-search"],
+    ids=["repo-too", "own-scope", "no-text", "no-owner", "no-such-argument", "no-search"],
 )
 def test_any_other_text_stays(call: Call) -> None:
     assert scoped(call) is call
+
+
+@pytest.mark.parametrize("tool", ["search_issues", "search_pull_requests"])
+@pytest.mark.parametrize("beside", [{}, {"repo": "tool"}], ids=["owner", "owner-and-repo"])
+@pytest.mark.parametrize(
+    "query",
+    ["a OR b", "field.x:y a OR b", "a|b", "org:other a", '"the org:other way"', "-org:acme"],
+)
+def test_an_owner_that_the_text_could_escape_is_refused(
+    tool: str, beside: dict[str, JsonValue], query: str
+) -> None:
+    with pytest.raises(RefusedError, match="leave 'owner' out"):
+        scoped(search(tool, query=query, owner="acme", **beside))
+
+
+@pytest.mark.parametrize("tool", ["search_issues", "search_pull_requests"])
+def test_a_repository_without_its_owner_is_refused(tool: str) -> None:
+    with pytest.raises(RefusedError, match="needs the 'owner'"):
+        scoped(search(tool, query="a bug", repo="tool"))

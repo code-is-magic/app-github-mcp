@@ -183,13 +183,6 @@ def test_an_unknown_tool_is_refused(client: TestClient, world: World, tool: Json
     assert world.server.seen == []
 
 
-def test_a_search_of_everything_and_get_me_wait_for_their_own_answer(client: TestClient) -> None:
-    assert "limit a search" in failure(call_tool(client, "github", "search_code", query="x"))
-    assert "all accounts" in failure(call_tool(client, "github", "get_teams", user=USER))
-    assert "'user' is needed" in failure(call_tool(client, "github", "get_teams"))
-    assert f"covers {USER}, {ORG}" in failure(call_tool(client, "github", "get_me"))
-
-
 @pytest.mark.parametrize(
     "method",
     ["initialize", "ping", "tools/list", "prompts/list", "prompts/get", "server/discover"],
