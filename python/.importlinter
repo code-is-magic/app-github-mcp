@@ -1,0 +1,14 @@
+# This project's import contracts (seeded by template-core; yours). import-linter checks them along
+# with the template's importlinter.base.ini (the module rules); add your own below.
+[importlinter]
+root_package = app_github_mcp
+
+[importlinter:contract:composition-root]
+name = modules never import the composition root
+type = forbidden
+source_modules =
+    app_github_mcp.modules
+forbidden_modules =
+    app_github_mcp.main
+    app_github_mcp.registry
+broken_contract_guidance = A module is wired by main.py and registry.py, never the reverse: take what you need as a constructor argument.

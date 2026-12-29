@@ -1,0 +1,106 @@
+# managed by template-core: the python stack's targets. The root Makefile includes every */stack.mk;
+# this one feeds the composites (`make setup`, `lint`, `check`, `fix`, `test`, `audit`, `upgrade`).
+# Stack-internal targets are `python-*`; lifecycle and CI verbs keep their plain names.
+
+ifeq ($(IN_DEVCONTAINER),1)
+UV := uv --directory python
+STACK_SETUP += python-setup
+STACK_PREK += python/
+STACK_LINT += python-lint
+STACK_CHECK += python-check
+STACK_FIX += python-fix
+STACK_TEST += python-test
+STACK_AUDIT += python-audit
+STACK_UPGRADE += python-upgrade
+
+.PHONY: python-setup python-check python-lint python-types python-test python-fix python-audit
+.PHONY: python-upgrade
+.PHONY: python-add test-on test-live
+
+# Compiled as they are installed: Python writes no bytecode in the devcontainer (the image's
+# PYTHONDONTWRITEBYTECODE keeps it out of the checkout), so otherwise every run would compile the
+# dependencies again. A flag here, not UV_COMPILE_BYTECODE: with that, each `uv run` checks every
+# installed file (https://github.com/Richard-Lynch/template-core/issues/313).
+python-setup: ## python: install dependencies (creates/refreshes python/uv.lock; CI's UV_LOCKED=1 fails a stale one)
+	$(UV) sync --all-groups --compile-bytecode
+
+python-check: python-lint python-types python-test ## python: the stack's gate (CI's python job)
+
+python-lint: ## python: its prek hooks (ruff, import rules, ...) over python/, ast-grep rule tests, deptry
+	python3 make/prek_lint.py python/
+	$(UV) run ast-grep test --skip-snapshot-tests
+	$(UV) run deptry src
+
+python-types: ## python: pyrefly
+	$(UV) run pyrefly check
+
+# With ARGS, coverage is measured but not held to the floor (FLOOR_OFF: make/core.mk).
+PYTEST = pytest $(if $(FLOOR_OFF),--cov-fail-under=0) $(ARGS)
+# Each run's coverage data goes in a new directory, removed at the end: a run stopped early (`-x`)
+# leaves data files behind, and pytest-cov deletes those beside its own, a running run's too. Not with
+# `--cov-append`, which adds to the last run's data. `|| true`: the tests' exit status stands.
+OWN_COVERAGE = $(if $(findstring --cov-append,$(ARGS)),,data=$$(mktemp -d /tmp/coverage.XXXXXX); trap 'rm -rf "$$data" || true' EXIT; COVERAGE_FILE="$$data/.coverage")
+python-test: ## python: pytest + coverage; with pytest's arguments, no coverage floor: ARGS="-k <name> -x"; one test 50 times: ARGS="<test id> --count=50"
+	$(OWN_COVERAGE) $(UV) run $(PYTEST)
+	$(FLOOR_NOTE)
+
+test-live: ## python: only the live tests (real services, credentials from the environment): [ARGS=...]
+	$(UV) run pytest -m live --no-cov $(ARGS) || test $$? -eq 5 # 5: no live tests (yet)
+
+python-fix: ## python: format + autofix
+	$(UV) run ruff format
+	$(UV) run ruff check --fix
+
+python-audit: ## python: known vulnerabilities in the locked dependencies
+	$(UV) audit
+
+python-upgrade: ## python: upgrade every dependency inside the cooldown
+	$(UV) lock --upgrade
+
+python-add: ## python: add dependencies inside the cooldown: ARGS="httpx2" or ARGS="--dev x"
+	$(if $(ARGS),,$(error ARGS is required, e.g. make python-add ARGS=httpx2))
+	$(UV) add $(ARGS)
+
+test-on: ## python: tests on another interpreter in its own venv: PYTHON=3.13 [ARGS=...]
+	$(if $(PYTHON),,$(error PYTHON is required, e.g. make test-on PYTHON=3.13))
+	$(OWN_COVERAGE) UV_PROJECT_ENVIRONMENT=/tmp/venv-$(PYTHON) $(UV) run --locked --all-groups --python $(PYTHON) $(PYTEST)
+	$(FLOOR_NOTE)
+
+.PHONY: serve smoke python-smoke module module-remove deps deps-sync example-off
+serve: ## python: dev server with reload (REST /api, OpenAPI /docs, MCP /mcp); `make urls` for its address
+	$(UV) run uvicorn app_github_mcp.main:app --reload --reload-dir src --host 0.0.0.0 --port 8000
+
+# CI's smoke job (python.yml, `smoke: true`) runs `smoke`. It has no recipe here, so a recipe for it in
+# project.mk runs after python-smoke and doesn't replace it. SMOKE_JOB tells the root Makefile that
+# this repo has the job, for the project's SMOKE_CHECKS.
+SMOKE_JOB := yes
+smoke: python-smoke ## python: build the prod image (python/Dockerfile), start it, probe it, remove it; then this project's SMOKE_CHECKS
+python-smoke:
+	dk python smoke
+
+module: ## python: add a module of a kind (`make module` alone lists them): NAME=notes [KIND=feature] [STACK=python] [DESCRIPTION="Search notes."]
+	$(if $(value NAME),,@dk module kinds; echo 'NAME is required, e.g. make module NAME=notes [KIND=integration]' >&2; exit 2)
+	dk module new "$$MODULE_NAME" --kind $(or $(KIND),feature) $(if $(STACK),--stack $(STACK)) $(if $(value DESCRIPTION),--description "$$MODULE_DESCRIPTION") $(if $(DB),--db) $(if $(WORKER),--worker)
+	dk docs index
+# Through the environment, verbatim: $(value) keeps make from expanding a $ in them, and the shell
+# expands them inside double quotes once, as data.
+module: export MODULE_NAME := $(value NAME)
+module: export MODULE_DESCRIPTION := $(value DESCRIPTION)
+
+module-remove: ## python: remove a module, its tests, registry lines and index entry: NAME=notes [ARGS=--keep-code]
+	$(if $(value NAME),,$(error NAME is required, e.g. make module-remove NAME=notes))
+	dk module remove "$$MODULE_NAME" $(ARGS)
+module-remove: export MODULE_NAME := $(value NAME)
+
+example-off: ## python: remove the hello example for good, web's half too if there is one (clean tree only; same template version), then the gate
+	copier update --defaults --vcs-ref :current: --data python_example=false $(if $(wildcard web/stack.mk),--data web_example=false)
+	dk module remove hello
+	$(MAKE) check ARGS=
+
+deps: ## python: each module's declared (MODULE.md depends_on) and actual imports, and any differences
+	dk deps show
+
+deps-sync: ## python: rewrite depends_on from the imports (the only writer of it), then REPO.md's index: [MODULE=notes]
+	dk deps sync $(if $(MODULE),--module $(MODULE))
+	dk docs index
+endif

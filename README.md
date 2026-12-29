@@ -1,1 +1,34 @@
+<!-- Seeded by template-core: this file is yours. -->
 # app-github-mcp
+
+GitHub MCP for several accounts: every call uses the right GitHub App token
+
+Generated from [template-core](https://github.com/Richard-Lynch/template-core):
+`.copier-answers.yml` records the version and answers; Renovate opens a PR for each template release
+(or `make update` takes it locally, and `make drift` says whether you are behind). Start with
+[REPO.md](REPO.md), the map of this repo.
+
+## Develop
+
+Host needs: docker (with compose), python3 and node (for the devcontainer CLI). Everything else runs
+in this checkout's devcontainer, the same one CI uses. Each checkout and git worktree gets its own.
+
+```bash
+make bootstrap # once, after `copier copy`: git init, devcontainer, first commit, GitHub repo, CI
+make up         # build/start the devcontainer (postCreate: `make setup` = deps + git hooks)
+make            # list targets; on the host every target runs in this checkout's container
+make check      # the gate: every hook and linter, types, tests
+make fix        # format + autofix
+make clean      # remove all this checkout made in Docker (`make down` keeps the volumes)
+make urls       # host addresses of the dev servers (ports are Docker-assigned per checkout)
+```
+
+Each layer of this repo (a stack or a service) adds its own targets: `make` lists them, and
+[docs/template/README.md](docs/template/README.md) indexes the layers this repo has, each with its
+doc (how to work in it, its targets, its rules). Every lifecycle (add a stack or a module, take a
+template release, clean up) is a make target with a Claude Code skill:
+[docs/template/lifecycles.md](docs/template/lifecycles.md).
+
+Commit and push as usual from the host or the container: the git hooks run in the devcontainer.
+`main` is protected: changes land by squash-merged PR once CI is green. Repository settings
+(rulesets, environments, Pages) are code in `.github/`: `make repo-check`, `make repo-apply`.
