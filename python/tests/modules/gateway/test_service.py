@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from app_github_mcp.modules.gateway.domain.policy import READ, WRITE
 from tests.modules.gateway.conftest import World, ask
+from tests.modules.github_app.fakes import LIFETIME
 
 # An installation whose owner hasn't accepted the App's new permissions yet.
 LAGGING = {"actions": "read", "contents": "write", "pull_requests": "write", "metadata": "read"}
@@ -48,6 +49,16 @@ def test_a_lagging_installation_narrows_the_token_and_shows(
             "statuses": "wanted read, granted nothing",
         }
     }
+
+
+def test_an_owner_accepting_the_permissions_ends_the_lag(client: TestClient, world: World) -> None:
+    everything, world.github.held["102"] = world.github.held["102"], LAGGING
+    ask(client, "github")
+    assert client.get("/readyz").json()["status"] == "ok-degraded"
+    world.github.held["102"] = everything
+    world.clock.at += LIFETIME
+    ask(client, "github")
+    assert client.get("/readyz").json()["status"] == "ok"
 
 
 def test_the_read_only_client_stays_read_only_on_a_writing_app(

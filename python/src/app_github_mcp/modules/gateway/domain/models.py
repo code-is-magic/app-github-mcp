@@ -24,6 +24,8 @@ class IssuedToken(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     client_id: ClientId
+    identity: str
+    """The account and the App it is a token of, as they were configured then."""
     expires_at: AwareDatetime
 
 

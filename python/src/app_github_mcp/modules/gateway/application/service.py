@@ -1,6 +1,7 @@
 """Implements the use cases (``ports/inbound.py``). Framework-free: its collaborators are ports."""
 
 import asyncio
+import hashlib
 import hmac
 from datetime import timedelta
 
@@ -65,7 +66,9 @@ class GatewayService(GatewayUseCases):
     def authorise(self, token: str) -> Policy | None:
         issued = self._issued.find(token, self._clock.now())
         client = self._clients.ready.get(issued.client_id) if issued is not None else None
-        return client.policy if client is not None else None
+        if issued is None or client is None or issued.identity != self._identity(client):
+            return None  # the last: the service was started again with another account or App
+        return client.policy
 
     async def readiness(self) -> Readiness:
         answers = await self._server.answers()
@@ -93,10 +96,13 @@ class GatewayService(GatewayUseCases):
             None,
         )
         expected = found.secret.get_secret_value() if found is not None else _NOBODYS_SECRET
-        same = hmac.compare_digest(secret.encode(), expected.encode())
+        same = hmac.compare_digest(_digest(secret), _digest(expected))
         if found is None or not same:
             raise InvalidClientError
         return found
+
+    def _identity(self, client: Client) -> str:
+        return f"{self._clients.owner.lower()}/{client.app.slug}"
 
     async def _current_token(self, client: Client) -> InstallationToken:
         """The client's token: the one it has, or a new one when that is about to expire.
@@ -121,6 +127,15 @@ class GatewayService(GatewayUseCases):
             if token.degraded:
                 log.warning("the App's installation lacks permissions", lacking=token.degraded)
             self._tokens[client_id] = token
-            record = IssuedToken(client_id=client_id, expires_at=token.expires_at)
+            record = IssuedToken(
+                client_id=client_id,
+                identity=self._identity(client),
+                expires_at=token.expires_at,
+            )
             self._issued.add(token.token.get_secret_value(), record, now)
             return token
+
+
+def _digest(secret: str) -> bytes:
+    """Of one length whatever the secret's, so that comparing two takes as long for any."""
+    return hashlib.sha256(secret.encode()).digest()

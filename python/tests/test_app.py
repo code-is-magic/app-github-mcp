@@ -5,6 +5,7 @@ Seeded by template-core: yours.
 
 import importlib
 import json
+import logging
 import pkgutil
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from traceback import format_exception
 
 import pytest
 import structlog
+import uvicorn
 from dirty_equals import IsDatetime
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
@@ -27,6 +29,7 @@ from app_github_mcp.registry import build_modules
 from app_github_mcp.settings import Settings
 
 ORIGIN = "http://localhost:5173"
+LINE = '%s - "%s %s HTTP/%s" %d'  # uvicorn's
 
 
 def a_module(name: str) -> Module:
@@ -86,6 +89,22 @@ def test_the_server_finds_the_app_by_name() -> None:
 def test_the_app_does_not_start_without_its_settings() -> None:
     with pytest.raises(ValidationError, match="upstream"):
         _ = main.app
+
+
+def test_no_request_line_is_logged(capfd: pytest.CaptureFixture[str]) -> None:
+    """Started as the image starts it: uvicorn sets up its loggers, then the app starts."""
+    access = logging.getLogger("uvicorn.access")
+    app = create_app(modules=())
+    uvicorn.Config(app)  # sets them up
+    try:
+        access.info(LINE, "made-up", "GET", "/before", "1.1", 200)
+        with TestClient(app):
+            access.info(LINE, "made-up", "GET", "/private?made=up", "1.1", 200)
+    finally:
+        access.disabled = False
+    out = "".join(capfd.readouterr())
+    assert "/before" in out
+    assert "/private" not in out
 
 
 def test_nothing_else_is_made_up_by_name() -> None:

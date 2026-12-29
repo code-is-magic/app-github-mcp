@@ -21,7 +21,7 @@ from app_github_mcp.modules.gateway.application.service import (
 )
 from app_github_mcp.modules.gateway.domain.policy import READ, WRITE, ClientId
 from tests.modules.gateway.conftest import World, ask
-from tests.modules.gateway.fakes import SECRETS
+from tests.modules.gateway.fakes import ACCOUNT, SECRETS, WRITER
 from tests.modules.github_app.fakes import LIFETIME, Mint, pem
 
 FORM = {"Content-Type": "application/x-www-form-urlencoded"}
@@ -74,9 +74,15 @@ def test_a_token_is_reused_until_it_is_about_to_expire(client: TestClient, world
     assert len(world.github.mints) == 2
 
 
-def test_clients_do_not_share_a_token(client: TestClient) -> None:
+def test_clients_do_not_share_a_token_even_of_one_app(world: World) -> None:
+    client = world.start(ACCOUNT.model_copy(update={"readonly_app": WRITER}))
     answers = [ask(client, client_id).json()["access_token"] for client_id in SECRETS]
     assert len(set(answers)) == 3
+    asked = [(mint.app_id, mint.body) for mint in world.github.mints]
+    assert asked[:2] == [
+        ("102", {"permissions": dict(READ)}),
+        ("102", {"permissions": dict(WRITE)}),
+    ]
 
 
 @pytest.mark.parametrize(

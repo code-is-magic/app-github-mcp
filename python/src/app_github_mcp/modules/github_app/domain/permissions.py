@@ -6,6 +6,7 @@ from app_github_mcp.modules.github_app.domain.models import Level, Permissions
 
 # Lowest first. A granted level outside this table counts as not granted.
 RANK: Mapping[str, int] = {"read": 1, "write": 2, "admin": 3}
+LONGEST = 60  # characters in the name of a permission
 # GitHub adds this to every token, asked for or not.
 IMPLICIT: Permissions = {"metadata": "read"}
 
@@ -45,13 +46,18 @@ def grants_something(request: Permissions) -> bool:
 def differences(requested: Permissions, granted: Mapping[str, str]) -> list[str]:
     """How a token's permissions differ from the request, in either direction; empty when equal."""
     missing = [
-        f"{name}: wanted {level}, granted {granted.get(name, 'nothing')}"
+        f"{name}: wanted {level}, granted {_shown(granted.get(name, 'nothing'))}"
         for name, level in sorted(requested.items())
         if granted.get(name) != level
     ]
     extra = [
-        f"EXTRA {name}: {level} was not asked for"
+        f"EXTRA {_shown(name)}: {_shown(level)} was not asked for"
         for name, level in sorted(granted.items())
         if name not in requested and IMPLICIT.get(name) != level
     ]
     return missing + extra
+
+
+def _shown(word: str) -> str:
+    """``word`` if it looks like a permission or a level: these lines are logged."""
+    return word if len(word) <= LONGEST and word.replace("_", "").isalpha() else "(unreadable)"

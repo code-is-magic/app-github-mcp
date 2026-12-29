@@ -9,12 +9,27 @@ from app_github_mcp.modules.github_app.domain.permissions import RANK, narrow
 from tests.modules.gateway.fakes import ACCOUNT, ADMIN, READER, WRITER
 
 # A made-up App that backs both the read-only and the write client: the widest either may ask for.
+# Written out, so that a change of what a client asks for has to be made here too.
 EXAMPLE_APP = {
-    **dict.fromkeys(READ, "read"),
     "actions": "write",
+    "actions_variables": "read",
+    "administration": "read",
+    "artifact_metadata": "read",
+    "checks": "read",
+    "code_quality": "read",
     "contents": "write",
+    "deployments": "read",
+    "environments": "read",
     "issues": "write",
+    "merge_queues": "read",
+    "metadata": "read",
+    "packages": "read",
     "pull_requests": "write",
+    "repository_custom_properties": "read",
+    "repository_projects": "read",
+    "security_events": "read",
+    "statuses": "read",
+    "vulnerability_alerts": "read",
 }
 # No token of the first two clients reads or changes secrets, workflows or the account itself.
 NEVER = {
@@ -40,6 +55,16 @@ def test_the_three_clients() -> None:
 
 def test_the_read_only_client_only_reads() -> None:
     assert set(READ.values()) == {"read"}
+
+
+def test_the_write_client_writes_to_these_and_reads_two_more() -> None:
+    writes = {name for name, level in EXAMPLE_APP.items() if level == "write"}
+    assert {name for name, level in WRITE.items() if level == "write"} == writes
+    assert {name for name, level in WRITE.items() if level != "write"} == {
+        "checks",
+        "metadata",
+        "statuses",
+    }
 
 
 def test_neither_client_asks_for_what_it_must_never_have() -> None:

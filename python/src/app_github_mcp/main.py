@@ -3,6 +3,7 @@
 Seeded by template-core: yours.
 """
 
+import logging
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -44,6 +45,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         observability.configure(service=SERVICE, level=settings.log_level)
+        # The server's own line per request has the path and the query, which are the caller's text.
+        logging.getLogger("uvicorn.access").disabled = True
         yield
 
     app = FastAPI(title=SERVICE, version=__version__, lifespan=lifespan, openapi_url=None)

@@ -6,6 +6,7 @@ from structlog.testing import capture_logs
 
 from app_github_mcp.modules.gateway.adapters import rest
 from tests.modules.gateway.conftest import World, ask, bearer
+from tests.modules.gateway.fakes import ACCOUNT
 from tests.modules.github_app.fakes import LIFETIME
 
 INITIALIZE = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
@@ -50,6 +51,7 @@ def test_an_escaped_question_mark_stays_in_the_path(client: TestClient, world: W
 
 
 def test_read_only_is_forced_whatever_the_caller_says(client: TestClient, world: World) -> None:
+    world.github.held["101"] = {"contents": "write", "metadata": "read"}  # narrowed or not
     headers = {**bearer(client, "github_readonly"), "X-MCP-Readonly": "false"}
     assert client.post("/", json=INITIALIZE, headers=headers).status_code == 200
     (seen,) = world.server.seen
@@ -72,6 +74,16 @@ def test_an_expired_token_is_refused(client: TestClient, world: World) -> None:
 def test_issued_tokens_survive_a_restart(client: TestClient, world: World) -> None:
     headers = bearer(client, "github")
     assert world.start().post("/", json=INITIALIZE, headers=headers).status_code == 200
+
+
+def test_a_token_ends_with_the_app_or_account_it_was_issued_for(
+    client: TestClient, world: World
+) -> None:
+    headers = bearer(client, "github")
+    for change in ({"write_app": "example-admin"}, {"owner": "another-user"}):
+        again = world.start(ACCOUNT.model_copy(update=change))
+        assert again.post("/", json=INITIALIZE, headers=headers).status_code == 401
+    assert world.server.seen == []
 
 
 def test_an_unreadable_record_counts_as_empty(client: TestClient, world: World) -> None:

@@ -11,7 +11,7 @@ from tests.conftest import NOW
 from tests.outbound import ContractSuite
 
 HOUR = timedelta(hours=1)
-RECORD = IssuedToken(client_id="github", expires_at=NOW + HOUR)
+RECORD = IssuedToken(client_id="github", identity="a/b", expires_at=NOW + HOUR)
 
 
 class IssuedTokensContract(ContractSuite):
