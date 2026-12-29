@@ -13,7 +13,6 @@ from app_github_mcp.modules.gateway.adapters.bodies import bounded_body
 from app_github_mcp.modules.gateway.ports.inbound import (
     GatewayUseCases,
     InvalidClientError,
-    NoTokenError,
 )
 
 REALM = "app-github-mcp"
@@ -44,17 +43,9 @@ def token_endpoint(use_cases: GatewayUseCases) -> Callable[[Request], Awaitable[
                 "only client_credentials is supported",
             )
         try:
-            issued = await use_cases.issue(
-                *_credentials(request.headers.get("authorization", ""), form)
-            )
+            issued = use_cases.issue(*_credentials(request.headers.get("authorization", ""), form))
         except InvalidClientError:
             return _unauthenticated()
-        except NoTokenError:
-            return _refusal(
-                HTTPStatus.SERVICE_UNAVAILABLE,
-                "temporarily_unavailable",
-                "GitHub did not issue a token",
-            )
         answer = {
             "access_token": issued.token.get_secret_value(),
             "token_type": "bearer",

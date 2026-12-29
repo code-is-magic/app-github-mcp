@@ -18,6 +18,7 @@ from app_github_mcp.registry import build_modules
 from app_github_mcp.settings import Settings
 
 SERVICE = "app-github-mcp"
+REQUEST_LOGGERS = ("uvicorn.access", "httpx2")
 
 
 class Health(BaseModel):
@@ -45,8 +46,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         observability.configure(service=SERVICE, level=settings.log_level)
-        # The server's own line per request has the path and the query, which are the caller's text.
-        logging.getLogger("uvicorn.access").disabled = True
+        # Their lines per request have the path and the query, which are the caller's text.
+        for name in REQUEST_LOGGERS:
+            logging.getLogger(name).disabled = True
         yield
 
     app = FastAPI(title=SERVICE, version=__version__, lifespan=lifespan, openapi_url=None)

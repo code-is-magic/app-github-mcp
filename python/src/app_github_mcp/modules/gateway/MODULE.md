@@ -2,7 +2,7 @@
 # Validated frontmatter (a flat YAML subset). Never edit `depends_on` by hand: `make deps-sync`
 # writes it from the code's imports, so a new dependency shows up as a reviewed diff here.
 name: gateway
-summary: "The authenticated front of github-mcp-server: issues tokens to clients and forwards their MCP calls."
+summary: "The front of github-mcp-server: every call goes on with its owner's GitHub token."
 owner: project
 status: active
 depends_on: [github_app]
@@ -12,26 +12,36 @@ scaffold: python/feature@v2.8.0
 
 # Gateway
 
-The authenticated front of github-mcp-server: issues tokens to clients and forwards their MCP calls.
+The front of github-mcp-server: every call goes on with its owner's GitHub token.
 
 ## Shape
 
-- `domain/`: `policy.py`, the three clients and the permissions of each, fixed; `models.py`, what the
+- `domain/`: `calls.py`, reading one MCP message; `tools.py`, every tool and the argument that names
+  its owner; `searches.py`, whether a search is limited to one owner; `routing.py`, what a call is
+  about; `policy.py`, the three clients and the permissions of each, fixed; `models.py`, what the
   ports speak.
-- `ports/`: `inbound.py`, the use cases (issue a token, authorise a bearer, readiness);
-  `outbound.py`, the record of issued tokens and the server behind.
-- `application/`: `service.py`, the use cases over the driven ports and `github_app`'s port.
-- `adapters/`: `rest.py`, the routes; `oauth.py`, the token endpoint; `mcp_server.py`, passing calls
-  on; `issued_file.py`, the record of issued tokens; `bodies.py`, reading a body up to a limit.
-- `settings.py`: the account, its Apps and the secret files (the README lists them).
+- `ports/`: `inbound.py`, the use cases (issue a token, authorise a bearer, route a call,
+  readiness); `outbound.py`, the accounts, and the server behind.
+- `application/`: `service.py`, the use cases; `caller_tokens.py`, the signed tokens that clients
+  get; `app_tokens.py`, GitHub's tokens, one for each client on each account.
+- `adapters/`: `rest.py`, the routes; `mcp.py`, answering an MCP call; `oauth.py`, the token endpoint; `mcp_server.py`, passing calls
+  on; `answers.py`, what this service answers itself; `bodies.py`, reading a body up to a limit.
+- `settings.py`: the accounts, their Apps and the secret files (the README lists them).
 - `module.py`: wires them; `registry.py` lists it.
 
 ## What must stay true
 
+- A call that names a configured owner goes on with that owner's token or not at all.
 - A request never chooses permissions: they follow from the client that authenticated.
-- A bearer that was not issued here never reaches github-mcp-server.
-- Nothing secret is logged or shown: names, statuses and permission levels only.
-- `github_readonly` is read-only twice: its token can't write, and the server hides its write tools.
+- What goes on to github-mcp-server is this service's own writing of the message it read, and a
+  message that two readers could understand differently is refused (`calls.py` says why).
+- A tool that isn't in `tools.py` is refused, and the table is compared with the real server's list.
+- A client never gets a GitHub token, and its own token never goes on.
+- Nothing secret is logged or shown, and no argument: names, statuses and permission levels only.
+- `github_readonly` is read-only three times: its token can't write, the server hides its write
+  tools, and this service refuses them.
+
+[docs/github-mcp-server.md](../../../../../docs/github-mcp-server.md) has what this relies on.
 
 ## Rules
 

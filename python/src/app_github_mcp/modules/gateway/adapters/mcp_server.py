@@ -1,11 +1,12 @@
 """The github-mcp-server behind this service, over HTTP."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from http import HTTPStatus
 
 import httpx2
-from fastapi import Request, Response
+from fastapi import Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import SecretStr
 
 from app_github_mcp.modules.gateway.ports.outbound import McpServer
 from app_github_mcp.outbound.http import make_client
@@ -13,26 +14,26 @@ from app_github_mcp.outbound.http import make_client
 # A tool call is one answer, sent when GitHub has given it: long, but never this long.
 TIMEOUT = httpx2.Timeout(connect=5, read=300, write=30, pool=5)
 PROBE_TIMEOUT = 5
-READONLY = "X-MCP-Readonly"
-# About one connection, so never passed on (RFC 9110 section 7.6.1), or set by the client itself.
-HOP_BY_HOP = frozenset(
+READONLY = "x-mcp-readonly"
+# What a caller may say to github-mcp-server. Its other headers and its query can switch on tools
+# that this service doesn't know, and the caller's own credentials are no business of its.
+FROM_CALLER = frozenset(
     {
-        "connection",
-        "keep-alive",
-        "proxy-authenticate",
-        "proxy-authorization",
-        "te",
-        "trailer",
-        "transfer-encoding",
-        "upgrade",
-        "host",
-        "content-length",
+        "accept",
+        "content-type",
+        "x-mcp-exclude-tools",
+        "x-mcp-lockdown",
+        "x-mcp-tools",
+        "x-mcp-toolsets",
+        READONLY,
     }
 )
+FROM_SERVER = frozenset({"cache-control", "content-type"})
+PROTOCOL = "mcp-"  # headers of the protocol itself: its version, and what a request is about
 
 
 class McpServerHttp(McpServer):
-    """Passes requests on and streams the answers back."""
+    """Passes calls on and streams the answers back."""
 
     def __init__(
         self, base_url: str, *, transport: httpx2.AsyncBaseTransport | None = None
@@ -52,30 +53,39 @@ class McpServerHttp(McpServer):
             return False
         return response.status_code < HTTPStatus.INTERNAL_SERVER_ERROR
 
-    async def forward(self, request: Request, body: bytes, *, readonly: bool) -> Response:
-        """Send ``request`` on with its own bearer, and relay the answer as it arrives."""
-        headers = [
-            (name, value)
-            for name, value in request.headers.items()
-            if name.lower() not in HOP_BY_HOP
-            and not (readonly and name.lower() == READONLY.lower())
-        ]
+    async def forward(
+        self,
+        path: str,
+        headers: Mapping[str, str],
+        body: bytes,
+        token: SecretStr,
+        *,
+        readonly: bool,
+    ) -> Response:
+        """Send ``body`` on with ``token``, and relay the answer as it arrives.
+
+        Args:
+            path: One of github-mcp-server's own.
+            headers: The caller's. Only those in ``FROM_CALLER`` and the protocol's go on.
+            body: One message.
+            token: The only credential that goes on.
+            readonly: Make the server offer and run nothing that writes, whatever the caller says.
+        """
+        chosen = _only(headers, FROM_CALLER)
+        chosen |= {"authorization": f"Bearer {token.get_secret_value()}"}
         if readonly:
-            headers.append((READONLY, "true"))
-        url = self._base_url + request.url.path
-        if request.url.query:
-            url += f"?{request.url.query}"
+            chosen[READONLY] = "true"
+        request = self._client.build_request(
+            "POST", self._base_url + path, headers=chosen, content=body
+        )
         try:
-            upstream = await self._client.send(
-                self._client.build_request(request.method, url, headers=headers, content=body),
-                stream=True,
-            )
+            upstream = await self._client.send(request, stream=True)
         except httpx2.HTTPError:
             return JSONResponse({"error": "github-mcp-server unreachable"}, HTTPStatus.BAD_GATEWAY)
 
         async def relay() -> AsyncGenerator[bytes]:
             try:
-                async for chunk in upstream.aiter_raw():
+                async for chunk in upstream.aiter_bytes():
                     yield chunk
             finally:  # also when the caller has gone
                 await upstream.aclose()
@@ -83,9 +93,13 @@ class McpServerHttp(McpServer):
         return StreamingResponse(
             relay(),
             status_code=upstream.status_code,
-            headers={
-                name: value
-                for name, value in upstream.headers.items()
-                if name.lower() not in HOP_BY_HOP
-            },
+            headers=_only(upstream.headers, FROM_SERVER),
         )
+
+
+def _only(headers: Mapping[str, str], names: frozenset[str]) -> dict[str, str]:
+    return {
+        name.lower(): value
+        for name, value in headers.items()
+        if name.lower() in names or name.lower().startswith(PROTOCOL)
+    }

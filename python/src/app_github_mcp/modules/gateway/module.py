@@ -5,15 +5,14 @@ import structlog
 
 from app_github_mcp.module import Module
 from app_github_mcp.modules.common.ports.outbound import Clock
-from app_github_mcp.modules.gateway.adapters.issued_file import IssuedFile
 from app_github_mcp.modules.gateway.adapters.mcp_server import McpServerHttp
 from app_github_mcp.modules.gateway.adapters.rest import build_router
 from app_github_mcp.modules.gateway.application.service import GatewayService
-from app_github_mcp.modules.gateway.settings import GatewaySettings, load_clients
+from app_github_mcp.modules.gateway.settings import GatewaySettings, load_deployment
 from app_github_mcp.modules.github_app.ports.outbound import GithubAppPort
 
 NAME = "gateway"
-DESCRIPTION = "The authenticated front of github-mcp-server: gives clients tokens, passes on calls."
+DESCRIPTION = "The front of github-mcp-server: every call goes on with its owner's GitHub token."
 
 
 def build_module(
@@ -24,10 +23,10 @@ def build_module(
     transport: httpx2.AsyncBaseTransport | None = None,
 ) -> Module:
     """Build the module (``registry.py`` calls this); ``transport`` stands in for the MCP server."""
-    clients = load_clients(settings.account, settings.secrets_dir)
-    if clients.missing:
+    deployment = load_deployment(settings.accounts, settings.secrets_dir)
+    if deployment.missing:
         log = structlog.get_logger(__name__)
-        log.warning("secret files missing or too short", files=clients.missing)
+        log.warning("secret files missing or too short", files=deployment.missing)
     server = McpServerHttp(settings.upstream, transport=transport)
-    service = GatewayService(clients, github, IssuedFile(settings.state_path), server, clock)
+    service = GatewayService(deployment, github, server, clock)
     return Module(name=NAME, description=DESCRIPTION, router=build_router(service, server))

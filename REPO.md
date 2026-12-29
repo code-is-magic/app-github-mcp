@@ -34,7 +34,7 @@ below are generated: `make docs-index` rewrites them, and `make lint` fails whil
 **Modules** (depends on: from `make deps-sync`; `common` is implicit)
 
 - [`common`](python/src/app_github_mcp/modules/common/MODULE.md): Generic ports and adapters every module may use (the clock). (depends on: none)
-- [`gateway`](python/src/app_github_mcp/modules/gateway/MODULE.md): The authenticated front of github-mcp-server: issues tokens to clients and forwards their MCP calls. (depends on: `github_app`)
+- [`gateway`](python/src/app_github_mcp/modules/gateway/MODULE.md): The front of github-mcp-server: every call goes on with its owner's GitHub token. (depends on: `github_app`)
 - [`github_app`](python/src/app_github_mcp/modules/github_app/MODULE.md): Mints short-lived GitHub App installation tokens with a fixed, checked set of permissions. (depends on: none)
 
 <!-- dk:index:end -->
