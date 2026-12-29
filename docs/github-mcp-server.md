@@ -70,6 +70,19 @@ their tests follow what the source does:
 - `pull_request_review_write` ignores `owner` when it resolves or reopens a thread: the thread's id
   decides. GitHub lets an App's token act on its own account's repositories only, so a thread of
   another account is refused there.
-- A search's text that isn't clear about its owner (brackets, `OR`, a qualifier in or at quotes) is
-  treated as a search of every account. This service doesn't imitate how each tool reads it.
 - `get_teams` takes a person, not an owner, and answers with the teams that the token can see.
+
+What this service does about it:
+
+- It accepts only the argument names of each tool's schema, spelt the same
+  (`domain/arguments.py`), and refuses a call with any other before it chooses a token. The schemas
+  are the same for old and new protocols. None of their nested objects names an owner, so names
+  inside those aren't checked. One name is accepted that no schema has: `_ui_submitted`, which the
+  server's own forms send with `create_pull_request`, `update_pull_request` and `issue_write`.
+- It refuses a search with a control character. `search_issues` turns a NUL into a quote.
+- It calls a search limited to one owner only if a qualifier stands alone between spaces and the text
+  has none of what it knows to be read in different ways: brackets, `OR`, `NOT`, `|`, a backslash, a
+  regular expression, an owner's qualifier in or at quotes, a qualifier that isn't in
+  `domain/searches.py`'s list of those that only narrow a search, or any character beyond ASCII that isn't a letter,
+  a mark or a number. Every other search counts as one of all accounts. This is a rule about the
+  text, not a copy of GitHub's parser, which isn't public.

@@ -17,9 +17,9 @@ The front of github-mcp-server: every call goes on with its owner's GitHub token
 ## Shape
 
 - `domain/`: `calls.py`, reading one MCP message; `tools.py`, every tool and the argument that names
-  its owner; `searches.py`, whether a search is limited to one owner; `routing.py`, what a call is
-  about; `policy.py`, the three clients and the permissions of each, fixed; `models.py`, what the
-  ports speak.
+  its owner; `arguments.py`, the names of every tool's arguments; `searches.py`, whether a search is
+  limited to one owner; `routing.py`, what a call is about; `policy.py`, the three clients and the
+  permissions of each, fixed; `models.py`, what the ports speak.
 - `ports/`: `inbound.py`, the use cases (issue a token, authorise a bearer, route a call,
   readiness); `outbound.py`, the accounts, and the server behind.
 - `application/`: `service.py`, the use cases; `caller_tokens.py`, the signed tokens that clients
@@ -35,7 +35,8 @@ The front of github-mcp-server: every call goes on with its owner's GitHub token
 - A request never chooses permissions: they follow from the client that authenticated.
 - What goes on to github-mcp-server is this service's own writing of the message it read, and a
   message that two readers could understand differently is refused (`calls.py` says why).
-- A tool that isn't in `tools.py` is refused, and the table is compared with the real server's list.
+- A tool that isn't in `tools.py`, or an argument that isn't in `arguments.py`, is refused before any
+  token is chosen, and both tables are compared with the real server's.
 - A client never gets a GitHub token, and its own token never goes on.
 - Nothing secret is logged or shown, and no argument: names, statuses and permission levels only.
 - `github_readonly` is read-only three times: its token can't write, the server hides its write

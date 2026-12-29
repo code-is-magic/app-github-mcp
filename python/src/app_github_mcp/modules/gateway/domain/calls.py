@@ -13,7 +13,8 @@ from enum import IntEnum
 
 from pydantic import JsonValue
 
-# The names this service acts on. Elsewhere in a message, such as a workflow's inputs, any goes.
+# The names this service acts on in a message. A tool's arguments are checked against that tool's
+# own names as well (``arguments.py``).
 _NAMES = {
     name.casefold(): name
     for name in (

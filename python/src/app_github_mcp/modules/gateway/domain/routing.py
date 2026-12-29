@@ -1,11 +1,13 @@
 """Whose token a call needs: decided from the call alone."""
 
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from pydantic import JsonValue
 
+from app_github_mcp.modules.gateway.domain.arguments import ARGUMENTS, FROM_FORMS
 from app_github_mcp.modules.gateway.domain.calls import (
     BadCallError,
     Call,
@@ -95,6 +97,11 @@ def _tool(call: Call, policy: Policy) -> Target:
     if tool is None or (tool.writes and policy.readonly):
         raise BadCallError(Code.INVALID_PARAMS, f"unknown tool {call.tool!r}")
     arguments = call.arguments
+    name = call.tool or ""
+    unknown = arguments.keys() - ARGUMENTS[name] - FROM_FORMS.get(name, frozenset())
+    if unknown:
+        text = f"{name} has no argument {', '.join(map(repr, sorted(unknown)))}"
+        raise BadCallError(Code.INVALID_PARAMS, text)
     match tool.kind:
         case "me":
             return Myself()
@@ -125,6 +132,9 @@ def _owner(arguments: Mapping[str, JsonValue], tool: Tool) -> str:
 
 
 def _search(call: Call) -> Target:
+    if any(unicodedata.category(character) == "Cc" for character in _text(call.arguments, "query")):
+        text = "a search is one line of text, without control characters"
+        raise RefusedError(text)
     _checked(call.arguments, "owner", _LOGIN)
     _checked(call.arguments, "repo", _REPO)
     only = limited_to(_text(call.arguments, "query"), owner_beside(call))

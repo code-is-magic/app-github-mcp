@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+from app_github_mcp.modules.gateway.domain.arguments import ARGUMENTS
 from app_github_mcp.modules.gateway.domain.tools import TOOLS
 from tests.modules.gateway.valid_calls import OF_NOBODY, READS, WRITES, every
 
@@ -30,6 +31,10 @@ REAL = {
 
 def test_the_table_has_exactly_the_real_tools() -> None:
     assert set(TOOLS) == set(REAL)
+
+
+def test_the_arguments_are_exactly_the_real_ones() -> None:
+    assert {name: tool.arguments for name, tool in REAL.items()} == ARGUMENTS
 
 
 @pytest.mark.parametrize("name", sorted(REAL))

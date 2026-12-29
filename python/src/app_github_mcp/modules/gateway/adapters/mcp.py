@@ -54,7 +54,7 @@ class McpFront:
             return JSONResponse({"error": "request body too large"}, too_large)
         log = structlog.get_logger(__name__).bind(client=policy.client_id)
         try:
-            call = scoped(parse(body))
+            call = parse(body)
         except BadCallError as error:
             log.info("call", result="malformed")
             return answers.error(error.code, str(error), status=HTTPStatus.BAD_REQUEST)
@@ -69,6 +69,7 @@ class McpFront:
     ) -> Response:
         version = request.headers.get(answers.VERSION, "")
         try:
+            call = scoped(call)
             outcome = await self._use_cases.route(policy, call)
         except BadCallError as error:
             log.info("call", result="invalid")

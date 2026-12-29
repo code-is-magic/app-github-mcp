@@ -7,6 +7,7 @@ accounts are searched, which loses nothing.
 """
 
 import re
+import unicodedata
 
 from app_github_mcp.modules.gateway.domain.calls import Call
 
@@ -18,8 +19,68 @@ _CLEAR = re.compile(
     rf"((org|user):{_NAME}|repo:(?P<of>[A-Za-z0-9][A-Za-z0-9_-]*)/[A-Za-z0-9._-]+)",
     re.ASCII | re.IGNORECASE,
 )
-# What could turn a qualifier around or add an alternative, wherever it is.
-_UNCLEAR = re.compile(r"[()]|\bOR\b|\bNOT\b")
+# What could turn a qualifier around, add an alternative or make it part of something else, wherever
+# it is: brackets, operators, an escaped quote, the start of a regular expression.
+_UNCLEAR = re.compile(r"[()|\\]|\b(OR|NOT)\b|(^|[ :-])/", re.IGNORECASE)
+# The qualifiers that only ever narrow a search. One that isn't here might name an owner.
+_NARROWING = frozenset(
+    [
+        "archived",
+        "assignee",
+        "author",
+        "author-date",
+        "author-email",
+        "author-name",
+        "base",
+        "closed",
+        "comments",
+        "commenter",
+        "committer",
+        "committer-date",
+        "committer-email",
+        "committer-name",
+        "created",
+        "draft",
+        "extension",
+        "filename",
+        "followers",
+        "fork",
+        "forks",
+        "hash",
+        "head",
+        "in",
+        "interactions",
+        "involves",
+        "is",
+        "label",
+        "language",
+        "license",
+        "linked",
+        "mentions",
+        "merge",
+        "merged",
+        "milestone",
+        "no",
+        "parent",
+        "path",
+        "pushed",
+        "reactions",
+        "reason",
+        "review",
+        "review-requested",
+        "reviewed-by",
+        "sha",
+        "size",
+        "stars",
+        "state",
+        "status",
+        "topic",
+        "topics",
+        "tree",
+        "type",
+        "updated",
+    ]
+)
 
 
 def scoped(call: Call) -> Call:
@@ -56,7 +117,7 @@ def limited_to(query: str, beside: str | None = None) -> str | None:
         beside: The owner that is added to it (``owner_beside``). It has to agree too: whether it
             really is added depends on the text.
     """
-    if _UNCLEAR.search(query):
+    if _UNCLEAR.search(query) or any(_is_odd(character) for character in query):
         return None
     if '"' in query:
         # What is in quotes can be a phrase or lose its quotes, so no qualifier may be near them.
@@ -66,10 +127,23 @@ def limited_to(query: str, beside: str | None = None) -> str | None:
             return None
         query = '"'.join(parts[::2])
     owners = {beside.lower()} if beside is not None else set[str]()
-    for word in re.split(r"[ \t\r\n]+", query):
+    for word in query.split(" "):
         clear = _CLEAR.fullmatch(word)
         if clear is not None:
             owners.add((clear["owner"] or clear["of"]).lower())
-        elif _SCOPE.search(word):
+        elif _SCOPE.search(word) or not _narrows(word):
             return None
     return owners.pop() if len(owners) == 1 else None
+
+
+def _narrows(word: str) -> bool:
+    """Whether it is plain text or a qualifier known to only narrow a search."""
+    name, colon, _ = word.partition(":")
+    return not colon or name.removeprefix("-").lower() in _NARROWING
+
+
+def _is_odd(character: str) -> bool:
+    """Whether it is something that others might take for a space, a quote or nothing at all."""
+    if character.isascii():
+        return not character.isprintable()
+    return unicodedata.category(character)[0] not in "LMN"  # letters, marks and numbers

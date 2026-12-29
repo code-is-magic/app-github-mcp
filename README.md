@@ -65,7 +65,7 @@ A missing file stops only the calls that need it.
 | any other search, `get_teams`, `get_me` | refused for now, with an explanation |
 | a `repo://owner/...` resource, a completion | that owner's; owners are completed from the configured ones |
 | listing tools or prompts, `initialize`, `ping` | none |
-| a batch, an unknown tool or method | refused |
+| a batch, an unknown tool, method or argument | refused |
 
 Logs have the client, the tool, whose token was used and the status, never an argument or a token.
 

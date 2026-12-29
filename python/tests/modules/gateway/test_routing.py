@@ -11,7 +11,8 @@ from app_github_mcp.modules.gateway.domain.policy import POLICIES, ClientId
 from app_github_mcp.modules.gateway.domain.tools import TOOLS
 from tests.modules.gateway.conftest import World, bearer, call_tool, failure, message
 from tests.modules.gateway.fakes import ORG, RIGHT_INSTALLATION, STRANGER, USER
-from tests.modules.gateway.valid_calls import READS, WRITES, Arguments, about, every
+from tests.modules.gateway.test_tools import REAL
+from tests.modules.gateway.valid_calls import OWNER, READS, WRITES, Arguments, about, every
 from tests.modules.github_app.fakes import LIFETIME
 
 CLIENTS = tuple(POLICIES)
@@ -62,12 +63,57 @@ def test_other_peoples_things_cant_be_written(
     assert world.server.seen == []
 
 
+def test_only_a_tools_own_arguments_are_accepted(client: TestClient, world: World) -> None:
+    """For every tool: each name in another case, and one that it doesn't have."""
+    calls = (*every(READS), *every(WRITES), ("get_me", {}), ("get_teams", {"user": OWNER}))
+    for tool, arguments in calls:
+        given = about(arguments, USER)
+        for name in REAL[tool].arguments:
+            for variant in (name.upper(), name.title(), f"{name} "):
+                refused(client, world, tool, {**given, variant: ORG})
+        refused(client, world, tool, {**given, "made_up": ORG})
+
+
+@pytest.mark.parametrize("name", ["Parent_Owner", "PARENT_OWNER", "parent_owner ", "parentOwner"])
+def test_a_parents_owner_cant_be_spelt_past_the_check(
+    client: TestClient, world: World, name: str
+) -> None:
+    child: dict[str, JsonValue] = {"method": "create", "owner": USER, "repo": "x", "title": "t"}
+    parent: dict[str, JsonValue] = {"parent_issue_number": 1, "parent_repo": "y"}
+    refused(client, world, "issue_write", {**child, **parent, name: ORG})
+
+
 @pytest.mark.parametrize("tool", ["search_code", "search_commits", "search_repositories"])
-def test_arguments_that_a_search_ignores_dont_limit_it(
+def test_a_search_without_an_owner_argument_refuses_one(
     client: TestClient, world: World, tool: str
 ) -> None:
-    call_tool(client, "github", tool, query="a bug", owner=ORG, repo="example")
-    assert len(set(world.server.installations)) != 1
+    refused(client, world, tool, {"query": "a bug", "owner": ORG, "repo": "example"})
+
+
+def refused(client: TestClient, world: World, tool: str, arguments: dict[str, JsonValue]) -> None:
+    """Assert that the call is an error, with no token asked for and nothing passed on."""
+    r = call_tool(client, "github_admin", tool, **arguments)
+    assert r.json()["error"]["code"] == -32602, (tool, arguments)
+    assert world.github.mints == []
+    assert world.server.seen == []
+
+
+@pytest.mark.parametrize("tool", sorted(name for name in READS if "search" in name))
+def test_a_search_with_a_control_character_is_refused(
+    client: TestClient, world: World, tool: str
+) -> None:
+    for code in (*range(0x20), *range(0x7F, 0xA0)):
+        for query in (f"{chr(code)}org:{ORG}{chr(code)}", f"org:{ORG} a{chr(code)}b"):
+            text = failure(call_tool(client, "github", tool, query=query))
+            assert "control characters" in text
+    assert world.github.mints == []
+    assert world.server.seen == []
+
+
+@pytest.mark.parametrize("tool", ["create_pull_request", "issue_write", "update_pull_request"])
+def test_a_form_can_say_that_it_was_filled_in(client: TestClient, world: World, tool: str) -> None:
+    call_tool(client, "github", tool, **about(WRITES[tool][0], USER), _ui_submitted=True)
+    assert world.server.installations == ["9002"]
 
 
 @pytest.mark.parametrize("tool", sorted({n for n in (*READS, *WRITES) if "search" not in n}))
