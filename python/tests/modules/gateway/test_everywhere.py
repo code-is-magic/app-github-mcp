@@ -14,6 +14,7 @@ from tests.modules.gateway.conftest import World, bearer, call_tool, failure, me
 from tests.modules.gateway.fakes import ORG, USER, found, said
 
 SEARCHES = sorted(name for name, tool in TOOLS.items() if tool.kind == "search")
+SENT = "https://api.github.test/search/issues?q=a+bug"
 OF_USER, OF_ORG = "9002", "9102"  # the installations of the client "github" on the two accounts
 
 
@@ -84,8 +85,8 @@ def test_a_search_of_both_or_of_all_but_one_covers_both(
 
 
 @pytest.mark.parametrize("tool", ["search_issues", "search_pull_requests"])
-@pytest.mark.parametrize("query", ["crash or hang", "(a)", "TypeError: x", '"a'])
-def test_an_owner_argument_counts_with_any_text(
+@pytest.mark.parametrize("query", ["crash NOT hang", "foo()", "TypeError: x", '"a'])
+def test_an_owner_argument_counts_with_unclear_text(
     client: TestClient, world: World, tool: str, query: str
 ) -> None:
     """What the text means isn't plain, so every account is asked, but for that owner's things."""
@@ -103,13 +104,35 @@ def test_an_owner_argument_counts_with_any_text(
 @pytest.mark.parametrize(
     ("broken", "reason"),
     [
-        (said("too many requests", failed=True), "too many requests"),
-        ({"error": {"code": -32603, "message": "it broke"}}, "it broke"),
+        (
+            said(f"failed: GET {SENT}: 403 API rate limit exceeded []", failed=True),
+            "GitHub answered with HTTP status 403 (rate limit)",
+        ),
+        (
+            said(f"failed with query 'a bug': GET {SENT}: 422 Validation Failed []", failed=True),
+            "GitHub answered with HTTP status 422",
+        ),
+        (
+            said("Resource not accessible by integration", failed=True),
+            "the account's GitHub App lacks a permission for it",
+        ),
+        (
+            {"error": {"code": -32603, "message": "it broke on 'a bug'"}},
+            "github-mcp-server could not do it",
+        ),
         (500, "github-mcp-server answered with HTTP status 500"),
         (said("not json"), "github-mcp-server's answer is not of the expected kind"),
         ({"result": 1}, "github-mcp-server's answer can't be read"),
     ],
-    ids=["tool-failed", "rpc-error", "http-error", "not-a-page", "not-an-answer"],
+    ids=[
+        "rate-limit",
+        "tool-failed",
+        "permission",
+        "rpc-error",
+        "http-error",
+        "not-a-page",
+        "not-an-answer",
+    ],
 )
 def test_one_side_failing_is_said_first(
     client: TestClient,
@@ -124,6 +147,7 @@ def test_one_side_failing_is_said_first(
     assert answer.items == [mine]
     assert answer.note.startswith(f"INCOMPLETE: nothing from {ORG} is here")
     assert answer.accounts[1] == {"account": ORG, "error": reason}
+    assert "a bug" not in answer.note
 
 
 def test_an_account_without_a_token_is_said_to_be_missing(world: World) -> None:
@@ -140,10 +164,11 @@ def test_github_giving_up_early_is_said(client: TestClient, world: World) -> Non
 
 
 def test_every_side_failing_is_a_failure(client: TestClient, world: World) -> None:
-    world.server.answers = {OF_USER: said("no", failed=True), OF_ORG: 500}
-    text = failure(call_tool(client, "github", "search_code", query="x"))
+    world.server.answers = {OF_USER: said("no 'secret words'", failed=True), OF_ORG: 500}
+    text = failure(call_tool(client, "github", "search_code", query="secret words"))
+    assert "secret" not in text
     assert text.startswith("it failed for every account.")
-    assert f"{USER}: no; {ORG}: github-mcp-server answered" in text
+    assert f"{USER}: github-mcp-server could not do it; {ORG}: github-mcp-server answered" in text
     world.github.mint_status = 500
     text = failure(call_tool(client, "github_admin", "search_code", query="x"))
     assert text == "no account can be asked right now: GitHub gave this server no token"
@@ -156,34 +181,72 @@ def test_github_mcp_server_being_down_is_a_failure(client: TestClient, world: Wo
     assert "is unreachable" in failure(client.post("/", json=body, headers=headers))
 
 
+@pytest.mark.parametrize("tool", SEARCHES)
 @pytest.mark.parametrize(
-    ("page", "per_page", "total", "more"),
+    ("paging", "total", "more"),
     [
-        (None, None, 30, False),
-        (None, None, 31, True),
-        (2, 10, 20, False),
-        (2, 10, 21, True),
-        (10, 100, 5000, False),  # GitHub shows no more than the first 1000
+        ({}, 30, False),
+        ({}, 31, True),
+        ({"page": 2, "perPage": 10}, 20, False),
+        ({"page": 2, "perPage": 10}, 21, True),
+        ({"page": 9, "perPage": 100}, 5000, True),
+        ({"page": 10, "perPage": 100}, 5000, False),  # GitHub shows only the first 1000
     ],
 )
 def test_whether_there_are_more_pages(
     client: TestClient,
     world: World,
-    page: int | None,
-    per_page: int | None,
+    tool: str,
+    paging: dict[str, JsonValue],
     total: int,
     *,
     more: bool,
 ) -> None:
     world.server.answers = {OF_USER: found(total=total), OF_ORG: found()}
-    paging: dict[str, int] = {"page": page, "perPage": per_page} if page and per_page else {}
-    answer = search(client, "search_issues", **paging)
+    answer = search(client, tool, **paging)
+    assert (f"Only the first 1000 of {USER}'s" in answer.note) == (total > 1000)
     assert [side["more_pages"] for side in answer.accounts] == [more, False]
     for sent in world.server.messages:
         assert sent["params"] == {
-            "name": "search_issues",
+            "name": tool,
             "arguments": {"query": "a bug", **paging},
         }
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+def test_paging_is_read_as_github_mcp_server_reads_it(
+    client: TestClient, world: World, tool: str
+) -> None:
+    world.server.answers = {OF_USER: found(total=31), OF_ORG: found(total=40)}
+    first = search(client, tool, page=0, perPage="0")
+    assert [side["more_pages"] for side in first.accounts] == [True, True]
+    second = search(client, tool, page="2", perPage="20")
+    assert [side["more_pages"] for side in second.accounts] == [False, False]
+    sent = [arguments_of(message) for message in world.server.messages]
+    assert sent[:2] == [{"query": "a bug", "page": 1, "perPage": 30}] * 2
+    assert sent[2:] == [{"query": "a bug", "page": 2, "perPage": 20}] * 2
+
+
+def arguments_of(sent: dict[str, JsonValue]) -> JsonValue:
+    params = sent["params"]
+    assert isinstance(params, dict)
+    return params["arguments"]
+
+
+@pytest.mark.parametrize("page", ["x", "nan", -1, 1.5, True, [1], 1001])
+def test_paging_that_is_no_number_is_refused(
+    client: TestClient, world: World, page: JsonValue
+) -> None:
+    r = call_tool(client, "github", "search_code", query="x", page=page)
+    assert "'page' has to be a whole number" in r.json()["error"]["message"]
+    assert world.server.seen == []
+
+
+def test_files_whose_paths_differ_in_case_are_two(client: TestClient, world: World) -> None:
+    upper: dict[str, JsonValue] = {"repository": "a/x", "path": "src/Foo.py"}
+    lower: dict[str, JsonValue] = {"repository": "a/x", "path": "src/foo.py"}
+    world.server.answers = {OF_USER: found(upper), OF_ORG: found(lower, upper)}
+    assert search(client, "search_code").items == [upper, lower]
 
 
 def test_chosen_fields_still_tell_results_apart(client: TestClient, world: World) -> None:
@@ -217,6 +280,20 @@ def test_a_persons_teams_come_from_every_account(client: TestClient, world: Worl
     r = call_tool(client, "github", "get_teams", user=USER)
     answer = Merged.model_validate_json(r.json()["result"]["content"][0]["text"])
     assert (answer.items, answer.note[:10]) == ([], "INCOMPLETE")
+
+
+@pytest.mark.parametrize(("orgs", "teams"), [(100, 1), (1, 100)], ids=["orgs", "teams"])
+def test_teams_that_may_be_cut_off_are_said(
+    client: TestClient, world: World, orgs: int, teams: int
+) -> None:
+    of: list[JsonValue] = [{"name": str(i)} for i in range(teams)]
+    many = said(json.dumps([{"org": f"o{i}", "teams": of} for i in range(orgs)]))
+    world.server.answers = {OF_USER: many, OF_ORG: said("null")}
+    r = call_tool(client, "github", "get_teams", user=USER)
+    note = Merged.model_validate_json(r.json()["result"]["content"][0]["text"]).note
+    assert note.startswith("INCOMPLETE: only the first 100 organisations")
+    assert f"{USER}'s access, and there may be more" in note
+    assert f"{ORG}'s access, and there may be more" not in note
 
 
 def test_whose_teams_has_to_be_said(client: TestClient, world: World) -> None:

@@ -7,7 +7,7 @@ from itertools import chain, zip_longest
 
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
 
-from app_github_mcp.modules.gateway.domain.calls import Call
+from app_github_mcp.modules.gateway.domain.calls import BadCallError, Call, Code
 
 # What tells one result from another. A public one is found through every account.
 _IDENTITY: Mapping[str, tuple[str, ...]] = {
@@ -21,7 +21,8 @@ _IDENTITY: Mapping[str, tuple[str, ...]] = {
 }
 # How far GitHub lets anyone page, however many results there are.
 _REACHABLE = 1000
-_PER_PAGE = 30  # unless the caller says otherwise
+_PAGING = {"page": 1, "perPage": 30}  # unless the caller says otherwise
+_LARGEST = 100  # results on a page; and what github-mcp-server reads of organisations and teams
 
 
 class Page(BaseModel):
@@ -57,13 +58,21 @@ def page_of(call: Call, text: str) -> Page:
     return Page(items=_ITEMS.validate_json(text))
 
 
-def widened(call: Call) -> Call:
-    """``call``, asking for what tells its results apart too if it asks for certain fields only."""
+def prepared(call: Call) -> Call:
+    """``call`` as every account is asked it.
+
+    It asks for what tells its results apart too, if it asks for certain fields only, and its paging
+    is in plain numbers: github-mcp-server also takes "2", and 0 for its default.
+
+    Raises:
+        BadCallError: its paging isn't a number.
+    """
+    paging = {name: _number(call, name) for name in _PAGING if call.arguments.get(name) is not None}
     fields = _fields(call)
-    if not fields:
-        return call
-    lacking = [name for name in _IDENTITY[call.tool or ""] if name not in fields]
-    return call.with_arguments(fields=[*fields, *lacking])
+    if fields:
+        lacking = [name for name in _IDENTITY[call.tool or ""] if name not in fields]
+        return call.with_arguments(**paging, fields=[*fields, *lacking])
+    return call.with_arguments(**paging) if paging else call
 
 
 def merged(call: Call, sides: Sequence[Side]) -> str:
@@ -73,7 +82,13 @@ def merged(call: Call, sides: Sequence[Side]) -> str:
     if not _is_search(call):  # the account that sees more of an organisation's teams is the one
         pages = [sorted(chain(*pages), key=lambda item: -_length(item.get("teams")))]
     answer = {
-        "note": " ".join([*_gaps(sides), *_advice(call, [account for account, _ in found])]),
+        "note": " ".join(
+            [
+                *_gaps(sides),
+                *_limits(call, found),
+                *_advice(call, [account for account, _ in found]),
+            ]
+        ),
         "accounts": [_summary(call, side) for side in sides],
         "items": _distinct(call, pages),
     }
@@ -94,6 +109,23 @@ def _gaps(sides: Sequence[Side]) -> list[str]:
     return [*missing, *cut]
 
 
+def _limits(call: Call, found: Sequence[tuple[str, Page]]) -> list[str]:
+    if _is_search(call):
+        return [
+            f"Only the first {_REACHABLE} of {account}'s {page.total_count} matches can be paged"
+            " to: narrow the search for the others."
+            for account, page in found
+            if page.total_count > _REACHABLE
+        ]
+    return [
+        f"INCOMPLETE: only the first {_LARGEST} organisations, and {_LARGEST} teams of each, were"
+        f" read with {account}'s access, and there may be more."
+        for account, page in found
+        if max([len(page.items or []), *(_length(item.get("teams")) for item in page.items or [])])
+        >= _LARGEST
+    ]
+
+
 def _advice(call: Call, accounts: Sequence[str]) -> list[str]:
     asked = f"Asked separately with the access of {' and '.join(accounts)}."
     if not _is_search(call):
@@ -111,7 +143,7 @@ def _summary(call: Call, side: Side) -> dict[str, JsonValue]:
         return {"account": side.account, "error": side.problem}
     if not _is_search(call):
         return {"account": side.account, "returned": len(side.page.items or [])}
-    seen = _number(call, "page", 1) * _number(call, "perPage", _PER_PAGE)
+    seen = _number(call, "page") * min(_number(call, "perPage"), _LARGEST)
     return {
         "account": side.account,
         "total_count": side.page.total_count,
@@ -131,7 +163,7 @@ def _distinct(
             continue
         values = [item.get(name) for name in identity]
         if None not in values:  # else nobody can tell: better twice than not at all
-            key = json.dumps(values).lower()
+            key = json.dumps(values)
             if key in seen:
                 continue
             seen.add(key)
@@ -152,6 +184,15 @@ def _length(value: JsonValue) -> int:
     return len(value) if isinstance(value, list) else 0
 
 
-def _number(call: Call, name: str, default: int) -> int:
+def _number(call: Call, name: str) -> int:
     value = call.arguments.get(name)
-    return int(value) if isinstance(value, int | float) else default
+    if value is None:
+        return _PAGING[name]
+    try:
+        number = float(value) if isinstance(value, int | float | str) else -1
+    except ValueError:
+        number = -1
+    if isinstance(value, bool) or not (0 <= number <= _REACHABLE and number.is_integer()):
+        text = f"{name!r} has to be a whole number up to {_REACHABLE}"
+        raise BadCallError(Code.INVALID_PARAMS, text)
+    return int(number) or _PAGING[name]

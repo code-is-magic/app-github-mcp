@@ -71,7 +71,7 @@ A missing file stops only the calls that need it.
 A merged answer has the `items` of every account, a public result found through several once;
 `accounts`, with each account's own `total_count` and whether it has `more_pages`; and a `note`. The
 totals overlap, so they are not added up, and `page` applies to each account. If asking an account
-fails the note starts with `INCOMPLETE` and says whose results are missing; if all fail, so does the
+fails, the note starts with `INCOMPLETE` and says whose results are missing; if all fail, so does the
 call.
 
 Logs have the client, the tool, whose token was used and the status, never an argument or a token.

@@ -19,7 +19,8 @@ SEARCH = (
 
 TEAMS = (
     " This server covers several accounts: it asks with each, and the answer has the merged items"
-    " and a note on what is missing. user is required: this server is no user itself."
+    " and a note on what is missing. At most 100 organisations, and 100 teams of each, are read."
+    " user is required: this server is no user itself."
 )
 
 
