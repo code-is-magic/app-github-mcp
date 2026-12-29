@@ -1,23 +1,25 @@
 """Which owner a search is limited to, if its text leaves no doubt.
 
-github-mcp-server changes some texts before GitHub gets them: ``search_issues`` loses the quotes
-around free text, and the tool's own ``owner`` and ``repo`` arguments are added only when both are
-there and nothing in the text looks like ``repo:``, quoted or not. So a text counts as limited only
-if it is with and without its quotes.
+github-mcp-server and GitHub each read a search's text in their own way, and differently for each
+tool: some drop quotes, some know brackets and ``OR``. This doesn't imitate them. It recognises one
+plain form, a qualifier that stands alone as a word, and calls everything else unclear: then all
+accounts are searched, which loses nothing.
 """
 
 import re
 
 from app_github_mcp.modules.gateway.domain.calls import Call
 
-# These two take an owner beside the text.
+# The two tools that have ``owner`` and ``repo`` arguments; the others ignore them.
 _WITH_OWNER = {"search_issues", "search_pull_requests"}
-_SCOPES = {"repo", "org", "user"}
 _SCOPE = re.compile(r"(?<![A-Za-z])(repo|org|user):", re.IGNORECASE)
-_QUALIFIER = re.compile(r"(?P<not>-?)(?P<name>[A-Za-z]+):(?P<value>.+)")
-_QUOTED_VALUE = re.compile(r'([\w.-]+:)"([^"]*)"')
-_PHRASE = re.compile(r'"[^"]*"')
-_OPERATORS = {"OR", "NOT"}  # GitHub reads them as such in capitals only
+_NAME = r"(?P<owner>[A-Za-z0-9][A-Za-z0-9_-]*)"
+_CLEAR = re.compile(
+    rf"((org|user):{_NAME}|repo:(?P<of>[A-Za-z0-9][A-Za-z0-9_-]*)/[A-Za-z0-9._-]+)",
+    re.ASCII | re.IGNORECASE,
+)
+# What could turn a qualifier around or add an alternative, wherever it is.
+_UNCLEAR = re.compile(r"[()]|\bOR\b|\bNOT\b")
 
 
 def scoped(call: Call) -> Call:
@@ -38,29 +40,36 @@ def scoped(call: Call) -> Call:
     return call.with_arguments(query=limited)
 
 
-def limited_to(query: str, owner: str | None = None, repo: str | None = None) -> str | None:
-    """The one owner that ``query`` is limited to, lower case; None if it isn't, or isn't surely.
+def owner_beside(call: Call) -> str | None:
+    """The owner that github-mcp-server adds to the text of ``call`` itself, if it does."""
+    owner, repo = call.arguments.get("owner"), call.arguments.get("repo")
+    if call.tool in _WITH_OWNER and isinstance(owner, str) and owner and repo:
+        return owner
+    return None
 
-    Several ``repo:``, ``org:`` and ``user:`` widen a search, so they must all name the same owner.
-    Anything that could turn one around or isn't clearly one (``-org:``, ``NOT``, ``OR``, brackets,
-    quotes) makes the answer None: searching more accounts than needed loses nothing.
+
+def limited_to(query: str, beside: str | None = None) -> str | None:
+    """The one owner that a search is limited to, lower case; None if it isn't, or isn't surely.
 
     Args:
-        query: The search's text.
-        owner: The tool's own ``owner`` argument, if it was given.
-        repo: The tool's own ``repo`` argument, if it was given.
+        query: The search's text. Several qualifiers widen it, so all must name the same owner.
+        beside: The owner that is added to it (``owner_beside``). It has to agree too: whether it
+            really is added depends on the text.
     """
-    # A value's quotes stay in every search, so what is in them is one word.
-    text = _QUOTED_VALUE.sub(lambda m: m[1] + "_".join(m[2].split()), query)
-    if text.count('"') % 2 or any(_SCOPE.search(phrase) for phrase in _PHRASE.findall(text)):
+    if _UNCLEAR.search(query):
         return None
-    owners: set[str] = set()
-    for word in text.replace('"', " ").split():
-        found = _QUALIFIER.fullmatch(word)
-        if found is not None and found["name"].lower() in _SCOPES and not found["not"]:
-            owners.add(found["value"].partition("/")[0].lower())
-        elif _SCOPE.search(word) or word in _OPERATORS or "(" in word or ")" in word:
+    if '"' in query:
+        # What is in quotes can be a phrase or lose its quotes, so no qualifier may be near them.
+        # The quotes stay in place of a phrase, so that a word touching one isn't a clear one.
+        parts = query.split('"')
+        if len(parts) % 2 == 0 or any(_SCOPE.search(phrase) for phrase in parts[1::2]):
             return None
-    if owner and repo and not re.search(r"(^|\W)repo:\S", query):
-        owners.add(owner.lower())
+        query = '"'.join(parts[::2])
+    owners = {beside.lower()} if beside is not None else set[str]()
+    for word in re.split(r"[ \t\r\n]+", query):
+        clear = _CLEAR.fullmatch(word)
+        if clear is not None:
+            owners.add((clear["owner"] or clear["of"]).lower())
+        elif _SCOPE.search(word):
+            return None
     return owners.pop() if len(owners) == 1 else None

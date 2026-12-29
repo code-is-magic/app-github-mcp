@@ -14,7 +14,7 @@ from app_github_mcp.modules.gateway.domain.calls import (
     as_object,
 )
 from app_github_mcp.modules.gateway.domain.policy import Policy
-from app_github_mcp.modules.gateway.domain.searches import limited_to
+from app_github_mcp.modules.gateway.domain.searches import limited_to, owner_beside
 from app_github_mcp.modules.gateway.domain.tools import TOOLS, Tool
 
 # About github-mcp-server itself: it answers them without asking GitHub anything.
@@ -99,7 +99,7 @@ def _tool(call: Call, policy: Policy) -> Target:
         case "me":
             return Myself()
         case "search":
-            return _search(arguments)
+            return _search(call)
         case "teams":
             _owner(arguments, tool)  # whose teams, not whose token
             return Everyone()
@@ -124,10 +124,10 @@ def _owner(arguments: Mapping[str, JsonValue], tool: Tool) -> str:
     return owner
 
 
-def _search(arguments: Mapping[str, JsonValue]) -> Target:
-    owner = _checked(arguments, "owner", _LOGIN) or None
-    repo = _checked(arguments, "repo", _REPO) or None
-    only = limited_to(_text(arguments, "query"), owner, repo)
+def _search(call: Call) -> Target:
+    _checked(call.arguments, "owner", _LOGIN)
+    _checked(call.arguments, "repo", _REPO)
+    only = limited_to(_text(call.arguments, "query"), owner_beside(call))
     return Owned(only) if only is not None and _LOGIN.fullmatch(only) else Everyone()
 
 

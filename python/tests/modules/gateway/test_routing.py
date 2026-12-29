@@ -11,32 +11,30 @@ from app_github_mcp.modules.gateway.domain.policy import POLICIES, ClientId
 from app_github_mcp.modules.gateway.domain.tools import TOOLS
 from tests.modules.gateway.conftest import World, bearer, call_tool, failure, message
 from tests.modules.gateway.fakes import ORG, RIGHT_INSTALLATION, STRANGER, USER
+from tests.modules.gateway.valid_calls import READS, WRITES, Arguments, about, every
 from tests.modules.github_app.fakes import LIFETIME
 
 CLIENTS = tuple(POLICIES)
-READS = sorted(n for n, t in TOOLS.items() if not t.writes and t.kind not in {"me", "teams"})
-WRITES = sorted(n for n, t in TOOLS.items() if t.writes)
-
-
-def naming(tool: str, owner: str) -> dict[str, JsonValue]:
-    """Arguments with which ``tool`` is about ``owner``."""
-    if TOOLS[tool].kind == "search":
-        return {"query": f"a bug org:{owner}"}
-    return {TOOLS[tool].owner[0]: owner, "repo": "example"}
 
 
 @pytest.mark.parametrize("client_id", CLIENTS)
 @pytest.mark.parametrize("owner", [USER, ORG])
-@pytest.mark.parametrize("tool", sorted({*READS, *WRITES}))
+@pytest.mark.parametrize(("tool", "arguments"), [*every(READS), *every(WRITES)])
 def test_a_call_naming_an_owner_uses_only_that_owners_token(
-    client: TestClient, world: World, tool: str, owner: str, client_id: ClientId
+    client: TestClient,
+    world: World,
+    tool: str,
+    arguments: Arguments,
+    owner: str,
+    client_id: ClientId,
 ) -> None:
+    refused = tool in WRITES and client_id == "github_readonly"
     for spelling in (owner, owner.upper(), owner.lower()):
-        r = call_tool(client, client_id, tool, **naming(tool, spelling))
-        if TOOLS[tool].writes and POLICIES[client_id].readonly:
+        r = call_tool(client, client_id, tool, **about(arguments, spelling))
+        if refused:
             assert r.json()["error"]["code"] == -32602
             assert "unknown tool" in r.json()["error"]["message"]
-    if TOOLS[tool].writes and POLICIES[client_id].readonly:
+    if refused:
         assert world.server.seen == []
         assert world.github.mints == []
     else:
@@ -46,23 +44,33 @@ def test_a_call_naming_an_owner_uses_only_that_owners_token(
         assert [mint.path.split("/")[3] for mint in world.github.mints] == [right]
 
 
-@pytest.mark.parametrize("tool", READS)
-def test_other_peoples_things_can_be_read(client: TestClient, world: World, tool: str) -> None:
-    assert call_tool(client, "github", tool, **naming(tool, STRANGER)).status_code == 200
+@pytest.mark.parametrize(("tool", "arguments"), every(READS))
+def test_other_peoples_things_can_be_read(
+    client: TestClient, world: World, tool: str, arguments: Arguments
+) -> None:
+    assert call_tool(client, "github", tool, **about(arguments, STRANGER)).status_code == 200
     assert world.server.installations == [RIGHT_INSTALLATION["github", USER]]
 
 
 @pytest.mark.parametrize("client_id", ["github", "github_admin"])
-@pytest.mark.parametrize("tool", WRITES)
+@pytest.mark.parametrize(("tool", "arguments"), every(WRITES))
 def test_other_peoples_things_cant_be_written(
-    client: TestClient, world: World, tool: str, client_id: ClientId
+    client: TestClient, world: World, tool: str, arguments: Arguments, client_id: ClientId
 ) -> None:
-    text = failure(call_tool(client, client_id, tool, **naming(tool, STRANGER)))
+    text = failure(call_tool(client, client_id, tool, **about(arguments, STRANGER)))
     assert text == f"{STRANGER} can only be read: this server writes to {USER}, {ORG} alone"
     assert world.server.seen == []
 
 
-@pytest.mark.parametrize("tool", sorted({*READS, *WRITES} - {n for n in READS if "search" in n}))
+@pytest.mark.parametrize("tool", ["search_code", "search_commits", "search_repositories"])
+def test_arguments_that_a_search_ignores_dont_limit_it(
+    client: TestClient, world: World, tool: str
+) -> None:
+    call_tool(client, "github", tool, query="a bug", owner=ORG, repo="example")
+    assert len(set(world.server.installations)) != 1
+
+
+@pytest.mark.parametrize("tool", sorted({n for n in (*READS, *WRITES) if "search" not in n}))
 def test_a_call_that_names_no_owner_is_refused(client: TestClient, world: World, tool: str) -> None:
     for nothing in ({}, {TOOLS[tool].owner[-1]: ""}, {TOOLS[tool].owner[-1]: None}):
         assert "say whose" in failure(call_tool(client, "github", tool, **nothing))

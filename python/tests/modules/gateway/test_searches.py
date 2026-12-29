@@ -8,7 +8,7 @@ from hypothesis import strategies as st
 from pydantic import JsonValue
 
 from app_github_mcp.modules.gateway.domain.calls import Call, parse
-from app_github_mcp.modules.gateway.domain.searches import limited_to, scoped
+from app_github_mcp.modules.gateway.domain.searches import limited_to, owner_beside, scoped
 
 
 @pytest.mark.parametrize(
@@ -18,11 +18,10 @@ from app_github_mcp.modules.gateway.domain.searches import limited_to, scoped
         "bug org:ACME is:open",
         "user:Acme fix",
         "repo:acme/tool fix",
-        'repo:"acme/tool" fix',
         "ORG:acme repo:acme/tool",
         "repo:acme/one repo:acme/two",
         '"a phrase" org:acme',
-        'label:"this OR that" ORG:"acme"',
+        'label:"needs triage" ORG:acme',
         "org:acme -label:bug",
         "why does it not start or stop org:acme",
         "org:acme AND bug",
@@ -53,6 +52,17 @@ def test_limited(query: str) -> None:
         "x,org:acme",
         "org:acme x=user:other",
         "org:",
+        "repo:acme",
+        "org:acme/tool",
+        # GitHub or github-mcp-server might read these either way.
+        'repo:"acme/tool" fix',
+        'org:acme label:"this OR that"',
+        '\u00e9:"a OR b" org:acme',
+        'org:acme "a "b" c org:other"',
+        'org:acme"x"',
+        '"x"org:acme',
+        "org:acme\u00a0x",
+        "u\u017fer:acme",
         "acme/tool",
         "in:org acme",
     ],
@@ -62,24 +72,36 @@ def test_not_limited_or_not_surely(query: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("query", "owner", "repo", "only"),
+    ("query", "only"),
     [
-        ("bug", "Acme", "tool", "acme"),
-        ("bug", "Acme", None, None),  # github-mcp-server ignores it then
-        ("bug org:acme", "acme", "tool", "acme"),
-        ("bug org:other", "acme", "tool", None),
-        ("bug org:other", "acme", None, "other"),
-        ('"see repo:x/y" bug', "acme", "tool", None),
-        ("bug xrepo:y", "acme", "tool", "acme"),
-        # github-mcp-server then ignores both arguments.
-        ("repo:other/thing bug", "acme", "tool", "other"),
-        ("bug OR fix", "acme", "tool", None),
+        ("bug", "acme"),
+        ("bug org:acme", "acme"),
+        ("bug org:other", None),
+        ("repo:other/thing bug", None),
+        ("bug OR fix", None),
+        ('"see repo:x/y" bug', None),
+        ("\u00e9repo:x/y bug", None),
     ],
 )
-def test_with_the_tools_own_arguments(
-    query: str, owner: str, repo: str | None, only: str | None
+def test_with_an_owner_beside_it(query: str, only: str | None) -> None:
+    assert limited_to(query, "Acme") == only
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "owner"),
+    [
+        ("search_issues", {"owner": "acme", "repo": "tool"}, "acme"),
+        ("search_pull_requests", {"owner": "acme", "repo": "tool"}, "acme"),
+        ("search_issues", {"owner": "acme"}, None),
+        ("search_issues", {"repo": "tool"}, None),
+        ("search_code", {"owner": "acme", "repo": "tool"}, None),
+        ("search_users", {"owner": "acme", "repo": "tool"}, None),
+    ],
+)
+def test_which_tools_add_their_owner(
+    tool: str, arguments: dict[str, JsonValue], owner: str | None
 ) -> None:
-    assert limited_to(query, owner, repo) == only
+    assert owner_beside(search(tool, query="a bug", **arguments)) == owner
 
 
 @given(st.text(alphabet='ab:-"() \tORNTorg/'))

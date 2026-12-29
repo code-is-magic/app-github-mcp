@@ -65,8 +65,11 @@ their tests follow what the source does:
   the text has something like `repo:` anywhere. This service adds `user:<owner>` to the text when
   `owner` comes alone, so that the search is limited as its caller meant.
 - `search_issues` drops the quotes around free text, so a quoted qualifier or `OR` can come to life.
+- The other searches have no `owner` or `repo` and ignore them silently.
 - `issue_write` can give a new issue a parent of another owner (`parent_owner`).
 - `pull_request_review_write` ignores `owner` when it resolves or reopens a thread: the thread's id
   decides. GitHub lets an App's token act on its own account's repositories only, so a thread of
   another account is refused there.
+- A search's text that isn't clear about its owner (brackets, `OR`, a qualifier in or at quotes) is
+  treated as a search of every account. This service doesn't imitate how each tool reads it.
 - `get_teams` takes a person, not an owner, and answers with the teams that the token can see.

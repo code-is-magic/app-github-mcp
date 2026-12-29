@@ -84,7 +84,7 @@ def message(method: str, **params: JsonValue) -> dict[str, JsonValue]:
 
 
 def call_tool(
-    client: TestClient, client_id: ClientId, name: str, **arguments: JsonValue
+    client: TestClient, client_id: ClientId, name: str, /, **arguments: JsonValue
 ) -> httpx2.Response:
     """Call a tool as ``client_id``."""
     body = message("tools/call", name=name, arguments=arguments)

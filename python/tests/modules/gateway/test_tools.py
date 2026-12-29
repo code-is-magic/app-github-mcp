@@ -11,6 +11,7 @@ import pytest
 from pydantic import BaseModel
 
 from app_github_mcp.modules.gateway.domain.tools import TOOLS
+from tests.modules.gateway.valid_calls import OF_NOBODY, READS, WRITES, every
 
 LISTED = Path(__file__).parent / "github_mcp_server_tools.json"
 
@@ -43,6 +44,13 @@ def test_a_tool_is_routed_as_it_really_is(name: str) -> None:
     # No other argument could name an owner without this table saying so.
     owners = {name for name in real.arguments if "owner" in name or "org" in name or name == "user"}
     assert owners <= {*tool.owner, *tool.same}
+
+
+def test_the_calls_that_the_routing_is_tested_with_are_valid() -> None:
+    assert {name for name, tool in REAL.items() if not tool.readonly} == set(WRITES)
+    assert {name for name, tool in REAL.items() if tool.readonly} == {*READS, *OF_NOBODY}
+    for name, arguments in (*every(READS), *every(WRITES)):
+        assert REAL[name].required <= set(arguments) <= REAL[name].arguments, name
 
 
 def test_the_exceptions_are_these() -> None:
