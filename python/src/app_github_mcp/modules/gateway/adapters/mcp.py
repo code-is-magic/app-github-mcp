@@ -21,6 +21,7 @@ from app_github_mcp.modules.gateway.domain.calls import (
 )
 from app_github_mcp.modules.gateway.domain.policy import Policy
 from app_github_mcp.modules.gateway.domain.routing import label
+from app_github_mcp.modules.gateway.domain.searches import scoped
 from app_github_mcp.modules.gateway.ports.inbound import Forward, GatewayUseCases, Owners
 
 MAX_BODY = 8 * 1024 * 1024
@@ -53,7 +54,7 @@ class McpFront:
             return JSONResponse({"error": "request body too large"}, too_large)
         log = structlog.get_logger(__name__).bind(client=policy.client_id)
         try:
-            call = parse(body)
+            call = scoped(parse(body))
         except BadCallError as error:
             log.info("call", result="malformed")
             return answers.error(error.code, str(error), status=HTTPStatus.BAD_REQUEST)

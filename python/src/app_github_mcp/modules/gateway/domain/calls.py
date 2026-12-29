@@ -8,7 +8,7 @@ refused, and what is passed on is this service's own writing of what it read.
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum
 
 from pydantic import JsonValue
@@ -67,6 +67,18 @@ class Call:
         """The tool's or the prompt's arguments."""
         return as_object(self.params.get("arguments"))
 
+    def with_arguments(self, **changed: JsonValue) -> Call:
+        """The same call with some arguments added or replaced."""
+        arguments: JsonValue = {**self.arguments, **changed}
+        params: JsonValue = {**self.params, "arguments": arguments}
+        message: JsonValue = {
+            "jsonrpc": "2.0",
+            "id": self.id,
+            "method": self.method,
+            "params": params,
+        }
+        return replace(self, params=params, body=encode(message))
+
 
 def as_object(value: JsonValue) -> Mapping[str, JsonValue]:
     """``value``, which must be an object or absent, with the names that matter spelt exactly.
@@ -93,7 +105,7 @@ def parse(body: bytes) -> Call:
     """
     try:
         message: JsonValue = json.loads(body, object_pairs_hook=_object, parse_constant=_not_json)
-        canonical = json.dumps(message, ensure_ascii=False, allow_nan=False).encode()
+        canonical = encode(message)
     except ValueError, RecursionError:
         raise BadCallError(Code.PARSE, "the body is not JSON with distinct keys") from None
     if isinstance(message, list):
@@ -106,6 +118,15 @@ def parse(body: bytes) -> Call:
     if (call_id is None) != method.startswith("notifications/"):
         raise BadCallError(Code.INVALID_REQUEST, "a request needs an id, a notification has none")
     return Call(method, as_object(fields.get("params")), call_id, canonical)
+
+
+def encode(message: JsonValue) -> bytes:
+    """``message`` as JSON.
+
+    Raises:
+        ValueError: it has a number or a character that JSON can't.
+    """
+    return json.dumps(message, ensure_ascii=False, allow_nan=False).encode()
 
 
 def _not_json(constant: str) -> JsonValue:

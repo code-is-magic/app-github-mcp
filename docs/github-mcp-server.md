@@ -57,3 +57,16 @@ service refuses such messages and passes on its own writing of what it read
 names and arguments as the server listed them; the tests compare this service's routing table with
 it, and `make e2e` compares it with the running server. A tool that doesn't exist, or writes on a
 read-only request, is JSON-RPC error -32602.
+
+An `owner` argument doesn't always mean what it says. `domain/tools.py`, `domain/searches.py` and
+their tests follow what the source does:
+
+- `search_issues` and `search_pull_requests` use `owner` only together with `repo`, and neither when
+  the text has something like `repo:` anywhere. This service adds `user:<owner>` to the text when
+  `owner` comes alone, so that the search is limited as its caller meant.
+- `search_issues` drops the quotes around free text, so a quoted qualifier or `OR` can come to life.
+- `issue_write` can give a new issue a parent of another owner (`parent_owner`).
+- `pull_request_review_write` ignores `owner` when it resolves or reopens a thread: the thread's id
+  decides. GitHub lets an App's token act on its own account's repositories only, so a thread of
+  another account is refused there.
+- `get_teams` takes a person, not an owner, and answers with the teams that the token can see.

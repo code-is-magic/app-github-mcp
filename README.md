@@ -58,11 +58,11 @@ A missing file stops only the calls that need it.
 
 | Call | Whose token |
 | --- | --- |
-| a tool with an `owner` (or `org`, `organization`, `user`) | that owner's; a fork's destination decides |
+| a tool with an `owner` (or `org`, `organization`) | that owner's; a fork's destination decides; a parent issue has to be of the same owner |
 | the same, with an owner that isn't configured | reads: any configured account's, enough for public things; writes: refused |
 | the same, without the owner | refused, saying which argument is needed |
 | a search limited to one owner (`owner`, `repo:`, `org:`, `user:`) | that owner's |
-| any other search, `get_me` | refused for now, with an explanation |
+| any other search, `get_teams`, `get_me` | refused for now, with an explanation |
 | a `repo://owner/...` resource, a completion | that owner's; owners are completed from the configured ones |
 | listing tools or prompts, `initialize`, `ping` | none |
 | a batch, an unknown tool or method | refused |

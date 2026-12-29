@@ -52,7 +52,7 @@ class Owned:
 
 @dataclass(frozen=True)
 class Everyone:
-    """A search that isn't limited to one owner."""
+    """The call is about what any account can have: a search that isn't limited to one owner."""
 
 
 @dataclass(frozen=True)
@@ -100,6 +100,9 @@ def _tool(call: Call, policy: Policy) -> Target:
             return Myself()
         case "search":
             return _search(arguments)
+        case "teams":
+            _owner(arguments, tool)  # whose teams, not whose token
+            return Everyone()
         case "owned":
             return Owned(_owner(arguments, tool), writes=tool.writes)
 
@@ -113,7 +116,12 @@ def _owner(arguments: Mapping[str, JsonValue], tool: Tool) -> str:
     _checked(arguments, "repo", _REPO)
     for name in tool.owner:
         _checked(arguments, name, _LOGIN)
-    return _text(arguments, given)
+    owner = _text(arguments, given)
+    for name in tool.same:
+        if _checked(arguments, name, _LOGIN).lower() not in {"", owner.lower()}:
+            text = f"{name!r} has to be the same account as {given!r}: no token covers two accounts"
+            raise RefusedError(text)
+    return owner
 
 
 def _search(arguments: Mapping[str, JsonValue]) -> Target:

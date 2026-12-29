@@ -17,9 +17,12 @@ class Tool:
     writes: bool = False
     owner: tuple[str, ...] = ("owner",)
     """The arguments that can name the owner; the first one given does."""
-    kind: Literal["owned", "search", "me"] = "owned"
-    """owned: about one owner's things. search: its query may name owners, or none. me: about the
-    credential itself."""
+    same: tuple[str, ...] = ()
+    """Arguments that can name another owner whose things it writes too: one token can't do both, so
+    they have to agree."""
+    kind: Literal["owned", "search", "teams", "me"] = "owned"
+    """owned: about one owner's things. search: its query may name owners, or none. teams: about a
+    person's teams, which any account can have. me: about the credential itself."""
 
 
 _READ = Tool()
@@ -52,9 +55,9 @@ TOOLS: Mapping[str, Tool] = MappingProxyType(
         "get_release_by_tag": _READ,
         "get_tag": _READ,
         "get_team_members": Tool(owner=("org",)),
-        "get_teams": Tool(owner=("user",)),
+        "get_teams": Tool(owner=("user",), kind="teams"),
         "issue_read": _READ,
-        "issue_write": _WRITE,
+        "issue_write": Tool(writes=True, same=("parent_owner",)),
         "label_write": _WRITE,
         "list_branches": _READ,
         "list_code_scanning_alerts": _READ,
@@ -70,6 +73,8 @@ TOOLS: Mapping[str, Tool] = MappingProxyType(
         "list_tags": _READ,
         "merge_pull_request": _WRITE,
         "pull_request_read": _READ,
+        # Two of its methods take a thread's id and ignore the owner. GitHub lets the owner's token
+        # act on the threads of that owner's repositories only, so another's can't be reached.
         "pull_request_review_write": _WRITE,
         "push_files": _WRITE,
         "search_code": _SEARCH,

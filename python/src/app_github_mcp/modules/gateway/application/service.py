@@ -70,7 +70,10 @@ class GatewayService(GatewayUseCases):
                 chosen = [name for name in names if name.lower().startswith(prefix.lower())]
                 return Owners(tuple(chosen))
             case Everyone():
-                text = f"limit the search to one of {self._covered()}, with repo:, org: or user:"
+                text = (
+                    "this can't be asked for all accounts at once yet: limit a search to one of"
+                    f" {self._covered()}, with repo:, org: or user:"
+                )
                 raise RefusedError(text)
             case Myself():
                 text = f"this server is no GitHub user; it covers {self._covered()}"

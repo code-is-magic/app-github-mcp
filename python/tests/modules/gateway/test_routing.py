@@ -14,7 +14,7 @@ from tests.modules.gateway.fakes import ORG, RIGHT_INSTALLATION, STRANGER, USER
 from tests.modules.github_app.fakes import LIFETIME
 
 CLIENTS = tuple(POLICIES)
-READS = sorted(n for n, t in TOOLS.items() if not t.writes and t.kind != "me")
+READS = sorted(n for n, t in TOOLS.items() if not t.writes and t.kind not in {"me", "teams"})
 WRITES = sorted(n for n, t in TOOLS.items() if t.writes)
 
 
@@ -69,6 +69,22 @@ def test_a_call_that_names_no_owner_is_refused(client: TestClient, world: World,
     assert world.server.seen == []
 
 
+def test_a_parent_issue_has_to_be_of_the_same_account(client: TestClient, world: World) -> None:
+    child = {"method": "create", "owner": USER, "repo": "x", "title": "t"}
+    for parent in (ORG, STRANGER):
+        r = call_tool(client, "github", "issue_write", **child, parent_owner=parent)
+        assert "no token covers two accounts" in failure(r)
+    assert world.server.seen == []
+    call_tool(client, "github", "issue_write", **child, parent_owner=USER.upper())
+    assert world.server.installations == ["9002"]
+
+
+def test_an_owner_alone_limits_a_search_of_issues(client: TestClient, world: World) -> None:
+    call_tool(client, "github", "search_issues", query="a bug", owner=ORG)
+    assert world.server.installations == ["9102"]
+    assert json.dumps(world.server.messages).count(f"user:{ORG} a bug") == 1
+
+
 def test_a_fork_goes_to_its_destination(client: TestClient, world: World) -> None:
     call_tool(client, "github", "fork_repository", owner=STRANGER, repo="x", organization=ORG)
     call_tool(client, "github", "fork_repository", owner=USER, repo="x")
@@ -114,7 +130,9 @@ def test_an_unknown_tool_is_refused(client: TestClient, world: World, tool: Json
 
 
 def test_a_search_of_everything_and_get_me_wait_for_their_own_answer(client: TestClient) -> None:
-    assert "limit the search" in failure(call_tool(client, "github", "search_code", query="x"))
+    assert "limit a search" in failure(call_tool(client, "github", "search_code", query="x"))
+    assert "all accounts" in failure(call_tool(client, "github", "get_teams", user=USER))
+    assert "'user' is needed" in failure(call_tool(client, "github", "get_teams"))
     assert f"covers {USER}, {ORG}" in failure(call_tool(client, "github", "get_me"))
 
 

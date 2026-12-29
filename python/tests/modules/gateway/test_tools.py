@@ -41,5 +41,24 @@ def test_a_tool_is_routed_as_it_really_is(name: str) -> None:
         if "owner" in real.required:
             assert tool.owner[-1] == "owner"
     # No other argument could name an owner without this table saying so.
-    owners = {"owner", "org", "organization", "user"} & real.arguments
-    assert owners <= {*tool.owner, *({"owner"} if tool.kind == "search" else ())}
+    owners = {name for name in real.arguments if "owner" in name or "org" in name or name == "user"}
+    assert owners <= {*tool.owner, *tool.same}
+
+
+def test_the_exceptions_are_these() -> None:
+    """Written out from reading github-mcp-server's source, not from the table."""
+    unusual = {
+        name: (tool.owner, tool.same, tool.kind)
+        for name, tool in TOOLS.items()
+        if tool.owner != ("owner",) or tool.same or tool.kind != "owned"
+    }
+    searches = ("code", "commits", "issues", "pull_requests", "repositories", "users")
+    assert unusual == {
+        "create_repository": (("organization",), (), "owned"),
+        "fork_repository": (("organization", "owner"), (), "owned"),
+        "get_me": (("owner",), (), "me"),
+        "get_team_members": (("org",), (), "owned"),
+        "get_teams": (("user",), (), "teams"),
+        "issue_write": (("owner",), ("parent_owner",), "owned"),
+        **{f"search_{name}": (("owner",), (), "search") for name in searches},
+    }
