@@ -7,6 +7,7 @@ everything.
 import base64
 import json
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
@@ -72,6 +73,13 @@ def test_a_token_is_reused_until_it_is_about_to_expire(client: TestClient, world
     world.clock.at += LIFETIME - REFRESH_MARGIN
     assert ask(client, "github").json()["access_token"] != first
     assert len(world.github.mints) == 2
+
+
+def test_asking_all_at_once_mints_one_token(client: TestClient, world: World) -> None:
+    with ThreadPoolExecutor(8) as pool:
+        answers = list(pool.map(lambda _: ask(client, "github").json()["access_token"], range(16)))
+    assert len(set(answers)) == 1
+    assert len(world.github.mints) == 1
 
 
 def test_clients_do_not_share_a_token_even_of_one_app(world: World) -> None:
@@ -151,7 +159,7 @@ def test_a_declared_length_over_the_limit_is_refused(client: TestClient, world: 
     assert world.github.mints == []
 
 
-def test_a_streamed_body_is_counted_as_it_arrives(client: TestClient) -> None:
+def test_a_body_of_no_declared_length_is_counted_too(client: TestClient) -> None:
     form = f"grant_type=client_credentials&client_id=github&client_secret={SECRETS['github']}"
 
     def chunks(padding: int) -> Iterator[bytes]:

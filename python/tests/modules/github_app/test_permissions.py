@@ -65,8 +65,9 @@ def test_a_token_is_compared_in_both_directions() -> None:
     assert differences(asked, {**asked, "metadata": "read"}) == []
     assert differences(asked, {"contents": "read"}) == ["issues: wanted write, granted nothing"]
     assert differences(asked, {**asked, "workflows": "write"}) == [
-        "EXTRA workflows: write was not asked for"
+        "EXTRA write permission that was not asked for"
     ]
-    assert differences({}, {"a line\nof text": "x" * 100}) == [
-        "EXTRA (unreadable): (unreadable) was not asked for"
+    assert differences({"contents": "read"}, {"contents": "secret", "secret": "secret"}) == [
+        "contents: wanted read, granted an unknown level",
+        "EXTRA an unknown level permission that was not asked for",
     ]

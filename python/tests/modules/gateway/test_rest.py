@@ -83,7 +83,25 @@ def test_a_token_ends_with_the_app_or_account_it_was_issued_for(
     for change in ({"write_app": "example-admin"}, {"owner": "another-user"}):
         again = world.start(ACCOUNT.model_copy(update=change))
         assert again.post("/", json=INITIALIZE, headers=headers).status_code == 401
+    # The same name for another App.
+    (world.files / "example_writer_app_id").write_text("999")
+    assert world.start().post("/", json=INITIALIZE, headers=headers).status_code == 401
     assert world.server.seen == []
+
+
+def test_no_argument_token_or_answer_is_logged(
+    client: TestClient, world: World, capfd: pytest.CaptureFixture[str]
+) -> None:
+    private = "made-up private text"
+    call = {**INITIALIZE, "method": "tools/call", "params": {"arguments": {"body": private}}}
+    headers = {**bearer(client, "github"), "X-Private": private}
+    with capture_logs() as logs:
+        client.post("/", params={"q": private}, json=call, headers=headers)
+        world.server.down = True
+        client.post("/", params={"q": private}, json=call, headers=headers)
+    everything = f"{logs}{''.join(capfd.readouterr())}"
+    assert private not in everything
+    assert "ghs_" not in everything
 
 
 def test_an_unreadable_record_counts_as_empty(client: TestClient, world: World) -> None:

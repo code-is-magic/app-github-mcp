@@ -102,7 +102,7 @@ class GatewayService(GatewayUseCases):
         return found
 
     def _identity(self, client: Client) -> str:
-        return f"{self._clients.owner.lower()}/{client.app.slug}"
+        return f"{self._clients.owner.lower()}/{client.app.app_id}"
 
     async def _current_token(self, client: Client) -> InstallationToken:
         """The client's token: the one it has, or a new one when that is about to expire.
