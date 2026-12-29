@@ -142,13 +142,12 @@ def test_an_owner_alone_is_put_into_the_text(tool: str) -> None:
     [
         search("search_issues", query="a bug", owner="acme", repo="tool"),
         search("search_issues", query="a bug org:other", owner="acme"),
-        search("search_issues", query="a OR b", owner="acme"),
         search("search_issues", query="", owner="acme"),
         search("search_issues", query="a bug"),
         search("search_code", query="a bug", owner="acme"),
         search("list_issues", query="a bug", owner="acme"),
     ],
-    ids=["repo-too", "own-scope", "or", "no-text", "no-owner", "no-such-argument", "no-search"],
+    ids=["repo-too", "own-scope", "no-text", "no-owner", "no-such-argument", "no-search"],
 )
 def test_any_other_text_stays(call: Call) -> None:
     assert scoped(call) is call

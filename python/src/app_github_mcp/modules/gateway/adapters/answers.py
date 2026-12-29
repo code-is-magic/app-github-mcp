@@ -19,10 +19,10 @@ def result(call: Call, version: str, content: Mapping[str, JsonValue]) -> JSONRe
     return JSONResponse({"jsonrpc": "2.0", "id": call.id, "result": {**content, **typed}})
 
 
-def failed_tool(call: Call, version: str, text: str) -> JSONResponse:
-    """A tool's own failure: unlike an error, the model gets to read it."""
+def tool(call: Call, version: str, text: str, *, failed: bool = False) -> JSONResponse:
+    """A tool's result. A failure is one too: unlike an error, the model gets to read it."""
     content: JsonValue = [{"type": "text", "text": text}]
-    return result(call, version, {"content": content, "isError": True})
+    return result(call, version, {"content": content, "isError": failed})
 
 
 def error(

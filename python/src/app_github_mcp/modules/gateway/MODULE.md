@@ -18,14 +18,16 @@ The front of github-mcp-server: every call goes on with its owner's GitHub token
 
 - `domain/`: `calls.py`, reading one MCP message; `tools.py`, every tool and the argument that names
   its owner; `arguments.py`, the names of every tool's arguments; `searches.py`, whether a search is
-  limited to one owner; `routing.py`, what a call is about; `policy.py`, the three clients and the
-  permissions of each, fixed; `models.py`, what the ports speak.
+  limited to one owner; `merging.py`, one answer out of several accounts'; `routing.py`, what a call
+  is about; `policy.py`, the three clients and the permissions of each, fixed; `models.py`, what the
+  ports speak.
 - `ports/`: `inbound.py`, the use cases (issue a token, authorise a bearer, route a call,
   readiness); `outbound.py`, the accounts, and the server behind.
 - `application/`: `service.py`, the use cases; `caller_tokens.py`, the signed tokens that clients
   get; `app_tokens.py`, GitHub's tokens, one for each client on each account.
 - `adapters/`: `rest.py`, the routes; `mcp.py`, answering an MCP call; `oauth.py`, the token endpoint; `mcp_server.py`, passing calls
-  on; `answers.py`, what this service answers itself; `bodies.py`, reading a body up to a limit.
+  on; `everyone.py`, asking every account; `tool_list.py`, the tool list with this service's own words
+  for what it answers itself; `answers.py`, what this service answers itself; `bodies.py`, reading a body up to a limit.
 - `settings.py`: the accounts, their Apps and the secret files (the README lists them).
 - `module.py`: wires them; `registry.py` lists it.
 
@@ -35,6 +37,7 @@ The front of github-mcp-server: every call goes on with its owner's GitHub token
 - A request never chooses permissions: they follow from the client that authenticated.
 - What goes on to github-mcp-server is this service's own writing of the message it read, and a
   message that two readers could understand differently is refused (`calls.py` says why).
+- An answer that lacks an account's part says so before anything else.
 - A tool that isn't in `tools.py`, or an argument that isn't in `arguments.py`, is refused before any
   token is chosen, and both tables are compared with the real server's.
 - A client never gets a GitHub token, and its own token never goes on.

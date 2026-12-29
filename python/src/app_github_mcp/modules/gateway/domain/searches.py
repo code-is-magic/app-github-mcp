@@ -95,10 +95,9 @@ def scoped(call: Call) -> Call:
         return call
     if not (isinstance(query, str) and query and isinstance(owner, str) and owner):
         return call
-    limited = f"user:{owner} {query}"
-    if _SCOPE.search(query) or limited_to(limited) != owner.lower():
+    if _SCOPE.search(query):
         return call  # the text decides
-    return call.with_arguments(query=limited)
+    return call.with_arguments(query=f"user:{owner} {query}")
 
 
 def owner_beside(call: Call) -> str | None:

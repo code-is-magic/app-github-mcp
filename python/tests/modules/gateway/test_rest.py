@@ -76,7 +76,7 @@ def test_a_caller_never_sees_or_sends_a_github_token(client: TestClient, world: 
     "path", ["/", "/mcp", "/mcp/", "/readonly", "/x/repos", "/x/repos/readonly"]
 )
 def test_the_servers_own_paths(client: TestClient, world: World, path: str) -> None:
-    r = client.post(path, json=LIST, headers=bearer(client, "github"))
+    r = client.post(path, json=message("ping"), headers=bearer(client, "github"))
     assert (r.status_code, r.headers["Content-Type"]) == (200, "text/event-stream")
     assert json.loads(r.text.split("data: ")[1])["result"] == {"path": path}
     assert (r.headers["Mcp-Kept"], "X-Dropped" in r.headers) == ("yes", False)
@@ -141,7 +141,8 @@ def test_a_new_protocols_result_says_what_it_is(client: TestClient) -> None:
 def test_github_mcp_server_being_down_is_a_502(client: TestClient, world: World) -> None:
     headers = bearer(client, "github")
     world.server.down = True
-    assert client.post("/", json=LIST, headers=headers).status_code == 502
+    for method in ("ping", "tools/list"):
+        assert client.post("/", json=message(method), headers=headers).status_code == 502
 
 
 def test_a_body_over_the_limit_is_refused(
@@ -185,7 +186,7 @@ def test_the_log_says_who_did_what_and_nothing_private(client: TestClient, world
         ("unknown tool", None, "invalid"),
         (None, None, "malformed"),
         ("unknown method", None, "invalid"),
-        ("tools/list", "-", 200),
+        ("tools/list", "-", "ok"),
         ("get_commit", None, "refused"),
     ]
     everything = str(logs)

@@ -17,7 +17,14 @@ from app_github_mcp.modules.github_app.adapters.http import GithubAppHttp
 from app_github_mcp.modules.github_app.settings import GithubAppSettings
 from app_github_mcp.settings import Settings
 from tests.conftest import FixedClock
-from tests.modules.gateway.fakes import SECRETS, FakeMcpServer, github_api, settings_in, write_files
+from tests.modules.gateway.fakes import (
+    ACCOUNTS,
+    SECRETS,
+    FakeMcpServer,
+    github_api,
+    settings_in,
+    write_files,
+)
 from tests.modules.github_app.fakes import GithubApi
 
 
@@ -35,13 +42,13 @@ class World:
     def files(self) -> Path:
         return self.directory / "files"
 
-    def start(self) -> TestClient:
+    def start(self, accounts: int = len(ACCOUNTS)) -> TestClient:
         """Start the service as it finds the world now; it stops when the test ends."""
         github = GithubAppHttp(
             GithubAppSettings(), self.clock, transport=httpx2.MockTransport(self.github.handler)
         )
         module = build_module(
-            settings_in(self.directory),
+            settings_in(self.directory, accounts),
             github,
             self.clock,
             transport=httpx2.MockTransport(self.server.handler),

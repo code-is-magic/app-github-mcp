@@ -30,6 +30,26 @@ class Owners:
     names: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class AskEach:
+    """Make the call with each of these, and merge what they answer."""
+
+    sides: tuple[Forward, ...]
+    without: tuple[str, ...]
+    """The accounts that can't be asked, since there is no token for them."""
+
+
+@dataclass(frozen=True)
+class Identity:
+    """Answer who the caller is with this."""
+
+    accounts: tuple[str, ...]
+    access: str
+
+
+type Outcome = Forward | Owners | AskEach | Identity
+
+
 class GatewayUseCases(Protocol):
     """What the outside world can ask of this module."""
 
@@ -45,7 +65,7 @@ class GatewayUseCases(Protocol):
         """What the holder of ``token`` may do; None if it wasn't issued here or has expired."""
         ...
 
-    async def route(self, policy: Policy, call: Call) -> Forward | Owners:
+    async def route(self, policy: Policy, call: Call) -> Outcome:
         """What to do with ``call``.
 
         Raises:

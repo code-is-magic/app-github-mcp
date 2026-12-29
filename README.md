@@ -62,10 +62,17 @@ A missing file stops only the calls that need it.
 | the same, with an owner that isn't configured | reads: any configured account's, enough for public things; writes: refused |
 | the same, without the owner | refused, saying which argument is needed |
 | a search limited to one owner (`owner`, `repo:`, `org:`, `user:`) | that owner's |
-| any other search, `get_teams`, `get_me` | refused for now, with an explanation |
+| any other search, `get_teams` (its `user` is a person, whose teams any account can have) | every account's, and the answers merged |
+| `get_me` | none: this service answers which accounts it covers and what it may do |
 | a `repo://owner/...` resource, a completion | that owner's; owners are completed from the configured ones |
 | listing tools or prompts, `initialize`, `ping` | none |
 | a batch, an unknown tool, method or argument | refused |
+
+A merged answer has the `items` of every account, a public result found through several once;
+`accounts`, with each account's own `total_count` and whether it has `more_pages`; and a `note`. The
+totals overlap, so they are not added up, and `page` applies to each account. If asking an account
+fails the note starts with `INCOMPLETE` and says whose results are missing; if all fail, so does the
+call.
 
 Logs have the client, the tool, whose token was used and the status, never an argument or a token.
 

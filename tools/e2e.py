@@ -67,6 +67,8 @@ print(json.dumps({
                  {"name": "create_branch", "arguments": {"owner": "example-user", "repo": "x"}}),
     "read": ask("github", "tools/call",
                 {"name": "get_commit", "arguments": {"owner": "example-user", "repo": "x"}}),
+    "me": ask("github", "tools/call", {"name": "get_me", "arguments": {}}),
+    "search": ask("github", "tools/call", {"name": "search_code", "arguments": {"query": "x"}}),
 }))
 """
 
@@ -107,6 +109,8 @@ def check(answers: dict, listed: dict) -> list[str]:
         "the tools have the arguments on record": arguments
         == {name: tool["arguments"] for name, tool in listed["tools"].items()},
         "github_readonly can't call a write tool": "unknown tool" in refused,
+        "get_me names the account": ACCOUNT["owner"] in json.dumps(answers["me"]),
+        "a search without any token fails": answers["search"][1]["result"]["isError"] is True,
         "an owner without a token is refused": unreadable.get("isError") is True,
     }
     for name, passed in checks.items():
