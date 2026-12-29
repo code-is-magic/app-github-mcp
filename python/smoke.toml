@@ -1,0 +1,4 @@
+# Made up for `make smoke`: anyone who can read this repo reads these. Never a real credential.
+[made-up-settings]
+APP_GITHUB_MCP_GATEWAY_UPSTREAM = "http://127.0.0.1:9"
+APP_GITHUB_MCP_GATEWAY_ACCOUNT = '{"owner": "example-user", "readonly_app": "example-reader", "write_app": "example-writer", "admin_app": "example-admin"}'

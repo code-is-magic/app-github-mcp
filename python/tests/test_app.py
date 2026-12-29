@@ -8,6 +8,7 @@ import json
 import pkgutil
 import subprocess
 import sys
+from pathlib import Path
 from traceback import format_exception
 
 import pytest
@@ -19,13 +20,8 @@ from pydantic import ValidationError
 from pydantic_settings import BaseSettings
 
 import app_github_mcp as package
-from app_github_mcp import __version__, observability
-from app_github_mcp.main import (
-    API_PREFIX,
-    SERVICE,
-    app,
-    create_app,
-)
+from app_github_mcp import __version__, main, observability
+from app_github_mcp.main import SERVICE, create_app
 from app_github_mcp.module import Module
 from app_github_mcp.registry import build_modules
 from app_github_mcp.settings import Settings
@@ -40,6 +36,16 @@ def a_module(name: str) -> Module:
         description="d",
         router=APIRouter(),
     )
+
+
+@pytest.fixture
+def configured(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The settings without a default, made up."""
+    account = {"owner": "example-user"}
+    account |= dict.fromkeys(("readonly_app", "write_app", "admin_app"), "example-app")
+    monkeypatch.setenv("APP_GITHUB_MCP_GATEWAY_UPSTREAM", "http://mcp.test")
+    monkeypatch.setenv("APP_GITHUB_MCP_GATEWAY_ACCOUNT", json.dumps(account))
+    monkeypatch.setenv("APP_GITHUB_MCP_GATEWAY_STATE_PATH", str(tmp_path / "issued.json"))
 
 
 def test_settings_read_the_prefixed_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,9 +75,21 @@ def test_no_settings_class_shows_a_value_in_its_errors() -> None:
     assert not without, f"add hide_input_in_errors=True to the model_config of {without}"
 
 
-def test_module_level_app_is_wired() -> None:
+@pytest.mark.usefixtures("configured")
+def test_the_server_finds_the_app_by_name() -> None:
+    """The image runs ``uvicorn app_github_mcp.main:app``."""
+    app = main.app
     assert isinstance(app, FastAPI)
     assert (app.title, app.version) == (SERVICE, __version__)
+
+
+def test_the_app_does_not_start_without_its_settings() -> None:
+    with pytest.raises(ValidationError, match="upstream"):
+        _ = main.app
+
+
+def test_nothing_else_is_made_up_by_name() -> None:
+    assert not hasattr(main, "application")
 
 
 def test_healthz(client: TestClient) -> None:
@@ -85,7 +103,7 @@ def test_no_cors_headers_by_default(client: TestClient) -> None:
 
 
 def test_cors_enabled_only_for_configured_origins() -> None:
-    client = TestClient(create_app(Settings(cors_origins=(ORIGIN,))))
+    client = TestClient(create_app(Settings(cors_origins=(ORIGIN,)), modules=()))
     assert (
         client.get("/healthz", headers={"Origin": ORIGIN}).headers["access-control-allow-origin"]
         == ORIGIN
@@ -96,7 +114,7 @@ def test_cors_enabled_only_for_configured_origins() -> None:
 
 def test_create_app_reads_settings_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_GITHUB_MCP_CORS_ORIGINS", f'["{ORIGIN}"]')
-    r = TestClient(create_app()).get("/healthz", headers={"Origin": ORIGIN})
+    r = TestClient(create_app(modules=())).get("/healthz", headers={"Origin": ORIGIN})
     assert r.headers["access-control-allow-origin"] == ORIGIN
 
 
@@ -189,10 +207,13 @@ def test_the_projects_own_logging_configuration_is_left_alone() -> None:
     subprocess.run(script, check=True)
 
 
-def test_modules_are_served_under_their_own_prefix(client: TestClient) -> None:
-    paths = client.get("/openapi.json").json()["paths"]
-    for module in build_modules():
-        assert any(path.startswith(f"{API_PREFIX}/{module.name}/") for path in paths), module.name
+@pytest.mark.usefixtures("configured")
+def test_the_registered_modules_are_served_from_the_root() -> None:
+    assert [module.name for module in build_modules()] == ["gateway"]
+    with TestClient(create_app(Settings())) as client:
+        assert client.get("/healthz").json() == {"status": "ok"}
+        assert client.get("/readyz").json()["status"] == "degraded"
+        assert client.get("/anything/else").status_code == 401
 
 
 def test_every_module_is_wired_in() -> None:

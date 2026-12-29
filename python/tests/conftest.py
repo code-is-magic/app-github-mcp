@@ -63,6 +63,6 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    """HTTP client against the fully wired app (every registered module), lifespan running."""
-    with TestClient(create_app(Settings(cors_origins=()))) as test_client:
+    """HTTP client against the app without its modules, lifespan running."""
+    with TestClient(create_app(Settings(cors_origins=()), modules=())) as test_client:
         yield test_client
