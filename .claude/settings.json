@@ -19,7 +19,13 @@
       "Bash(make * repo-apply *)",
       "Bash(make bootstrap *)",
       "Bash(make * bootstrap)",
-      "Bash(make * bootstrap *)"
+      "Bash(make * bootstrap *)",
+      "Bash(make bootstrap-local *)",
+      "Bash(make * bootstrap-local)",
+      "Bash(make * bootstrap-local *)",
+      "Bash(make bootstrap-public *)",
+      "Bash(make * bootstrap-public)",
+      "Bash(make * bootstrap-public *)"
     ],
     "deny": ["Read(./.env)", "Read(./.env.*)", "Read(./**/.env)"]
   }
