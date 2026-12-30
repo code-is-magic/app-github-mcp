@@ -66,7 +66,7 @@ test-on: ## python: tests on another interpreter in its own venv: PYTHON=3.13 [A
 	$(OWN_COVERAGE) UV_PROJECT_ENVIRONMENT=/tmp/venv-$(PYTHON) $(UV) run --locked --all-groups --python $(PYTHON) $(PYTEST)
 	$(FLOOR_NOTE)
 
-.PHONY: serve smoke python-smoke module module-remove deps deps-sync example-off
+.PHONY: serve smoke python-smoke module module-remove module-remove-keep-code deps deps-sync example-off
 serve: ## python: dev server with reload (REST /api, OpenAPI /docs, MCP /mcp); `make urls` for its address
 	$(UV) run uvicorn app_github_mcp.main:app --reload --reload-dir src --host 0.0.0.0 --port 8000
 
@@ -87,10 +87,12 @@ module: ## python: add a module of a kind (`make module` alone lists them): NAME
 module: export MODULE_NAME := $(value NAME)
 module: export MODULE_DESCRIPTION := $(value DESCRIPTION)
 
-module-remove: ## python: remove a module, its tests, registry lines and index entry: NAME=notes [ARGS=--keep-code]
+module-remove: ## python: remove a module, its tests, registry lines and index entry: NAME=notes
+module-remove-keep-code: ## python: remove a module but keep its code: NAME=notes
+module-remove module-remove-keep-code:
 	$(if $(value NAME),,$(error NAME is required, e.g. make module-remove NAME=notes))
-	dk module remove "$$MODULE_NAME" $(ARGS)
-module-remove: export MODULE_NAME := $(value NAME)
+	dk module remove "$$MODULE_NAME" $(if $(filter module-remove-keep-code,$@),--keep-code) $(ARGS)
+module-remove module-remove-keep-code: export MODULE_NAME := $(value NAME)
 
 example-off: ## python: remove the hello example for good, web's half too if there is one (clean tree only; same template version), then the gate
 	copier update --defaults --vcs-ref :current: --data python_example=false $(if $(wildcard web/stack.mk),--data web_example=false)
